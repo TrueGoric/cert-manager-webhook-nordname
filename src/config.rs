@@ -114,9 +114,8 @@ impl Config {
 
         let base_url_raw =
             get(&lookup, "NORDNAME_API_URL").unwrap_or_else(|| DEFAULT_NORDNAME_URL.to_owned());
-        let base_url = Url::parse(&base_url_raw).map_err(|e| {
-            ConfigError::Invalid("NORDNAME_API_URL", format!("{base_url_raw}: {e}"))
-        })?;
+        let base_url = Url::parse(&base_url_raw)
+            .map_err(|e| ConfigError::Invalid("NORDNAME_API_URL", format!("invalid URL: {e}")))?;
         if !matches!(base_url.scheme(), "http" | "https") {
             return Err(ConfigError::Invalid(
                 "NORDNAME_API_URL",
@@ -311,49 +310,49 @@ impl Config {
             PathBuf::from(get(&lookup, "KUBERNETES_TOKEN_FILE").unwrap_or_else(|| {
                 "/var/run/secrets/kubernetes.io/serviceaccount/token".to_owned()
             }));
-        let auth_api_url = if let Some(raw) = get(&lookup, "KUBERNETES_API_URL") {
-            let url = Url::parse(&raw)
-                .map_err(|e| ConfigError::Invalid("KUBERNETES_API_URL", format!("{raw}: {e}")))?;
-            if url.scheme() != "https" {
-                return Err(ConfigError::Invalid(
-                    "KUBERNETES_API_URL",
-                    "must use HTTPS".to_owned(),
-                ));
-            }
-            if !url.username().is_empty() || url.password().is_some() {
-                return Err(ConfigError::Invalid(
-                    "KUBERNETES_API_URL",
-                    "must not contain credentials".to_owned(),
-                ));
-            }
-            if url.query().is_some() || url.fragment().is_some() {
-                return Err(ConfigError::Invalid(
-                    "KUBERNETES_API_URL",
-                    "must not contain a query or fragment".to_owned(),
-                ));
-            }
-            Some(url)
-        } else if auth_mode == AuthMode::Kubernetes {
-            let host = get(&lookup, "KUBERNETES_SERVICE_HOST").ok_or(ConfigError::Missing(
-                "KUBERNETES_SERVICE_HOST (or KUBERNETES_API_URL)",
-            ))?;
-            let port = get(&lookup, "KUBERNETES_SERVICE_PORT").ok_or(ConfigError::Missing(
-                "KUBERNETES_SERVICE_PORT (or KUBERNETES_API_URL)",
-            ))?;
-            let host = if host.contains(':') && !host.starts_with('[') {
-                format!("[{host}]")
-            } else {
-                host
-            };
-            let raw = format!("https://{host}:{port}");
-            Some(
-                Url::parse(&raw).map_err(|e| {
+        let auth_api_url =
+            if let Some(raw) = get(&lookup, "KUBERNETES_API_URL") {
+                let url = Url::parse(&raw).map_err(|e| {
+                    ConfigError::Invalid("KUBERNETES_API_URL", format!("invalid URL: {e}"))
+                })?;
+                if url.scheme() != "https" {
+                    return Err(ConfigError::Invalid(
+                        "KUBERNETES_API_URL",
+                        "must use HTTPS".to_owned(),
+                    ));
+                }
+                if !url.username().is_empty() || url.password().is_some() {
+                    return Err(ConfigError::Invalid(
+                        "KUBERNETES_API_URL",
+                        "must not contain credentials".to_owned(),
+                    ));
+                }
+                if url.query().is_some() || url.fragment().is_some() {
+                    return Err(ConfigError::Invalid(
+                        "KUBERNETES_API_URL",
+                        "must not contain a query or fragment".to_owned(),
+                    ));
+                }
+                Some(url)
+            } else if auth_mode == AuthMode::Kubernetes {
+                let host = get(&lookup, "KUBERNETES_SERVICE_HOST").ok_or(ConfigError::Missing(
+                    "KUBERNETES_SERVICE_HOST (or KUBERNETES_API_URL)",
+                ))?;
+                let port = get(&lookup, "KUBERNETES_SERVICE_PORT").ok_or(ConfigError::Missing(
+                    "KUBERNETES_SERVICE_PORT (or KUBERNETES_API_URL)",
+                ))?;
+                let host = if host.contains(':') && !host.starts_with('[') {
+                    format!("[{host}]")
+                } else {
+                    host
+                };
+                let raw = format!("https://{host}:{port}");
+                Some(Url::parse(&raw).map_err(|e| {
                     ConfigError::Invalid("KUBERNETES_API_URL", format!("{raw}: {e}"))
-                })?,
-            )
-        } else {
-            None
-        };
+                })?)
+            } else {
+                None
+            };
 
         let customer_uuid = get(&lookup, "NORDNAME_CUSTOMER_UUID");
 
@@ -673,6 +672,20 @@ mod tests {
                     Err(ConfigError::Invalid("NORDNAME_API_URL", _))
                 ),
                 "{url} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn url_parse_errors_do_not_echo_credentials() {
+        for key in ["NORDNAME_API_URL", "KUBERNETES_API_URL"] {
+            let mut pairs = base_pairs();
+            pairs.push((key, "https://user:secret@["));
+            let error = config_from(&pairs).expect_err("invalid URL");
+            let message = error.to_string();
+            assert!(
+                !message.contains("secret"),
+                "{key} error leaked credentials: {message}"
             );
         }
     }

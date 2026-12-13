@@ -35,6 +35,7 @@ pub async fn serve(config: &Config, router: Router) -> anyhow::Result<()> {
             tracing::info!(
                 addr = %config.bind_addr,
                 group = %config.group_name,
+                cert = %cert.display(),
                 "listening with TLS"
             );
 
@@ -95,7 +96,10 @@ fn spawn_certificate_reloader(tls: RustlsConfig, cert: PathBuf, key: PathBuf) {
             if modified.is_some() && modified != last_modified {
                 match tls.reload_from_pem_file(&cert, &key).await {
                     Ok(()) => {
-                        tracing::info!("reloaded the webhook serving certificate");
+                        tracing::info!(
+                            cert = %cert.display(),
+                            "reloaded the webhook serving certificate"
+                        );
                         last_modified = modified;
                     }
                     Err(error) => {

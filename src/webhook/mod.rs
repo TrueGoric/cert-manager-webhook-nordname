@@ -3,7 +3,7 @@
 pub mod protocol;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::{DefaultBodyLimit, Extension, Path, Request, State};
 use axum::http::{
@@ -54,12 +54,37 @@ pub fn build_router(state: AppState) -> Router {
             StatusCode::REQUEST_TIMEOUT,
             request_timeout,
         ))
-        .layer(middleware::from_fn(security_headers))
+        .layer(middleware::from_fn(observe_request))
         .with_state(state)
 }
 
-async fn security_headers(request: Request, next: Next) -> Response {
+async fn observe_request(request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let api_request = path.starts_with("/apis/");
+    let started = Instant::now();
     let mut response = next.run(request).await;
+    let status = response.status().as_u16();
+    let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+    if api_request {
+        tracing::info!(
+            method = %method,
+            path = %sanitize_log_value(&path, 512),
+            status,
+            latency_ms,
+            "request completed"
+        );
+    } else {
+        tracing::debug!(
+            method = %method,
+            path = %sanitize_log_value(&path, 512),
+            status,
+            latency_ms,
+            "request completed"
+        );
+    }
+
     response
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -85,8 +110,20 @@ async fn authorize_request(
             request.extensions_mut().insert(identity);
             next.run(request).await
         }
-        Err(AuthError::Unauthenticated(message)) => kube_status(StatusCode::UNAUTHORIZED, message),
-        Err(AuthError::Forbidden(message)) => kube_status(StatusCode::FORBIDDEN, message),
+        Err(AuthError::Unauthenticated(message)) => {
+            tracing::warn!(
+                reason = %sanitize_log_value(&message, 256),
+                "rejected an unauthenticated request"
+            );
+            kube_status(StatusCode::UNAUTHORIZED, message)
+        }
+        Err(AuthError::Forbidden(message)) => {
+            tracing::warn!(
+                reason = %sanitize_log_value(&message, 256),
+                "rejected an unauthorized request"
+            );
+            kube_status(StatusCode::FORBIDDEN, message)
+        }
         Err(AuthError::Unavailable(message)) => {
             tracing::error!(
                 error = %sanitize_log_value(&message, 512),

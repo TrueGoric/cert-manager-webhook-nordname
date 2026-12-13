@@ -217,9 +217,9 @@ widen the set of zones or record names the solver will change.
 
 - Keep `AUTH_MODE=kubernetes` in any cluster that accepts untrusted workloads.
   `disabled` bypasses TokenReview and SubjectAccessReview.
-- The solver never logs the NordName API key, customer UUID, or TXT values.
-  Upstream error bodies are redacted and truncated before they reach logs or
-  cert-manager.
+- The solver never logs the NordName API key, customer UUID, TXT values,
+  bearer tokens, request bodies, or query strings. NordName error details are
+  redacted and truncated; Kubernetes auth error bodies are not logged.
 - Kubernetes API and NordName responses are size-capped, redirects are disabled,
   and the HTTP server enforces HTTP/1 header-read and request timeouts.
 - The bundled manifests run with the `restricted` Pod Security Standard. Helm
@@ -227,6 +227,26 @@ widen the set of zones or record names the solver will change.
   The pod runs as non-root with a read-only root filesystem, no Linux
   capabilities, and a `RuntimeDefault` seccomp profile.
 - Report vulnerabilities using the process in [SECURITY.md](SECURITY.md).
+
+## Logging
+
+`RUST_LOG` defaults to `info`. At that level the solver logs startup
+configuration, challenge lifecycle, authorization denials, provider retries,
+record creation/deletion, certificate reloads, and status/latency for `/apis/`
+requests. Set `RUST_LOG=debug` for Kubernetes auth call timings, NordName
+endpoint timings, zone record counts, match counts, and health/readiness
+request logs.
+
+Logs redact or omit secrets: the API key, customer UUID, TXT values, bearer
+tokens, request bodies, and query strings never appear. NordName error details
+are redacted and truncated, transport failures are reduced to a safe error
+kind, and control characters are escaped. Do not add secrets to new log fields
+or error messages. Third-party HTTP client debug logs are suppressed so their
+request URLs cannot bypass these redaction rules; use the webhook's own debug
+output instead.
+
+For Helm, use `--set config.rustLog=debug`. For Kustomize, set
+`RUST_LOG=debug` in `manifests/deployment.yaml`.
 
 ## Certificate policy
 

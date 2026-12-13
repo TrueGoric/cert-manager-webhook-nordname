@@ -70,8 +70,22 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(
         group = %config.group_name,
         solvers = %providers.names().join(", "),
+        auth_mode = ?config.auth.mode,
+        bind_addr = %config.bind_addr,
+        tls = config.tls_cert_file.is_some(),
         ttl = config.nordname.default_ttl,
         allowed_zones = %config.allowed_zones.join(","),
+        require_acme_prefix = config.require_acme_prefix,
+        validate_acme_value = config.validate_acme_value,
+        max_concurrent = config.max_concurrent as u64,
+        request_timeout_secs = config.request_timeout.as_secs(),
+        rate_limit_per_minute = config.rate_limit_per_minute,
+        nordname_api_scheme = config.nordname.base_url.scheme(),
+        nordname_api_host = %config.nordname.base_url.host_str().unwrap_or("<unknown>"),
+        nordname_api_port = ?config.nordname.base_url.port(),
+        nordname_max_attempts = config.nordname.max_attempts,
+        max_response_bytes = config.nordname.max_response_bytes as u64,
+        customer_uuid_configured = config.nordname.customer_uuid.is_some(),
         "starting the cert-manager ACME DNS-01 webhook"
     );
 
@@ -100,7 +114,23 @@ async fn main() -> anyhow::Result<()> {
 fn init_tracing() {
     use std::io::IsTerminal;
 
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let mut filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    // Third-party HTTP crates can log request URLs at debug level, and some of
+    // those URLs contain query parameters. Keep them quiet so the webhook's own
+    // redacted logs are the only source of request detail.
+    for directive in [
+        "reqwest=warn",
+        "hyper=warn",
+        "hyper_util=warn",
+        "h2=warn",
+        "rustls=warn",
+        "tower_http=warn",
+    ] {
+        if let Ok(directive) = directive.parse() {
+            filter = filter.add_directive(directive);
+        }
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_target(true)

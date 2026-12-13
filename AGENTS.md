@@ -79,8 +79,9 @@ cargo audit
   code. The Deployment selects the allowed zone explicitly.
 - Preserve the ACME prefix, 43-character digest, TTL, and exact-zone checks in
   `src/solver.rs`; they are server-side controls independent of Issuer config.
-- Do not log the API key, customer UUID, or TXT value. New error paths must
-  redact/truncate like the NordName client.
+- Do not log the API key, customer UUID, TXT value, bearer tokens, request
+  bodies, or query strings. New error paths must redact/truncate like the
+  NordName client and auth authorizer.
 - Keep response-size caps, redirect disabling, auth response limits, and the
   response-bytes/concurrency budget. Removing them reopens memory and SSRF
   classes of bugs.

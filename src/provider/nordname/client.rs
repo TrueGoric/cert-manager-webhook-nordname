@@ -1,4 +1,4 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::{Method, Response};
 use thiserror::Error;
@@ -176,6 +176,11 @@ impl NordNameClient {
                 self.max_zone_records
             )));
         }
+        tracing::debug!(
+            domain = %sanitize_log_value(domain, 253),
+            records = records.len(),
+            "listed NordName DNS zone"
+        );
         Ok(records)
     }
 
@@ -232,10 +237,13 @@ impl NordNameClient {
         redactions: &[&str],
     ) -> Result<Response, NordNameError> {
         let url = self.endpoint(path_segments, query)?;
+        let operation = path_segments.last().copied().unwrap_or("request");
+        let domain = path_segments.get(1).copied().unwrap_or_default();
         let mut attempt = 0;
 
         loop {
             attempt += 1;
+            let started = Instant::now();
             let mut request = self
                 .http
                 .request(method.clone(), url.clone())
@@ -252,8 +260,20 @@ impl NordNameClient {
             let response = match request.send().await {
                 Ok(response) => response,
                 Err(error) => {
-                    let error = NordNameError::Transport(error.to_string());
-                    if retry && attempt < self.max_attempts {
+                    let kind = transport_error_kind(&error);
+                    let retrying = retry && attempt < self.max_attempts;
+                    tracing::warn!(
+                        method = %method,
+                        domain = %sanitize_log_value(domain, 253),
+                        operation = %sanitize_log_value(operation, 64),
+                        attempt,
+                        max_attempts = self.max_attempts,
+                        retrying,
+                        error_kind = kind,
+                        "NordName API request failed"
+                    );
+                    let error = NordNameError::Transport(format!("request failed ({kind})"));
+                    if retrying {
                         self.sleep_before_retry(attempt, None).await;
                         continue;
                     }
@@ -261,16 +281,31 @@ impl NordNameClient {
                 }
             };
 
+            tracing::debug!(
+                method = %method,
+                domain = %sanitize_log_value(domain, 253),
+                operation = %sanitize_log_value(operation, 64),
+                attempt,
+                status = response.status().as_u16(),
+                elapsed_ms = elapsed_ms(started),
+                "NordName API request completed"
+            );
+
             if response.status().is_success() {
                 return Ok(response);
             }
 
+            let status = response.status().as_u16();
             let retry_after = parse_retry_after(&response);
             let error = self.error_from_response(response, redactions).await;
             if retry && error.is_retryable() && attempt < self.max_attempts {
                 tracing::warn!(
+                    method = %method,
+                    domain = %sanitize_log_value(domain, 253),
+                    operation = %sanitize_log_value(operation, 64),
                     attempt,
                     max_attempts = self.max_attempts,
+                    status,
                     error = %sanitize_log_value(&error.to_string(), 512),
                     "retrying a transient NordName API error"
                 );
@@ -376,11 +411,9 @@ async fn read_limited(mut response: Response, max: usize) -> Result<Vec<u8>, Nor
         )));
     }
     let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| NordNameError::Transport(e.to_string()))?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        NordNameError::Transport(format!("request failed ({})", transport_error_kind(&error)))
+    })? {
         if body.len().saturating_add(chunk.len()) > max {
             return Err(NordNameError::Decode(format!(
                 "response body is larger than the limit of {max} bytes"
@@ -389,6 +422,26 @@ async fn read_limited(mut response: Response, max: usize) -> Result<Vec<u8>, Nor
         body.extend_from_slice(&chunk);
     }
     Ok(body)
+}
+
+fn transport_error_kind(error: &reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        "timeout"
+    } else if error.is_connect() {
+        "connect"
+    } else if error.is_body() {
+        "body"
+    } else if error.is_decode() {
+        "decode"
+    } else if error.is_request() {
+        "request"
+    } else {
+        "transport"
+    }
+}
+
+fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 fn parse_retry_after(response: &Response) -> Option<Duration> {
@@ -419,8 +472,13 @@ fn redact(value: &str, api_key: &str, customer_uuid: Option<&str>, redactions: &
         .chain(customer_uuid)
         .chain(redactions.iter().copied())
     {
-        if !secret.is_empty() {
-            output = output.replace(secret, "[REDACTED]");
+        if secret.is_empty() {
+            continue;
+        }
+        output = output.replace(secret, "[REDACTED]");
+        let encoded: String = url::form_urlencoded::byte_serialize(secret.as_bytes()).collect();
+        if encoded != secret {
+            output = output.replace(&encoded, "[REDACTED]");
         }
     }
     output
@@ -610,6 +668,14 @@ mod tests {
         assert_eq!(
             redact("key and customer-uuid", "key", Some("customer-uuid"), &[]),
             "[REDACTED] and [REDACTED]"
+        );
+    }
+
+    #[test]
+    fn redacts_url_encoded_secrets() {
+        assert_eq!(
+            redact("a%2Bb%2Fc%3D", "key", None, &["a+b/c="]),
+            "[REDACTED]"
         );
     }
 

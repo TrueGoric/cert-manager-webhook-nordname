@@ -11,7 +11,7 @@
 //! must never be used in a cluster that accepts untrusted workloads.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use reqwest::{Certificate, Client};
@@ -20,6 +20,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use thiserror::Error;
 use url::Url;
+
+use crate::logging::sanitize_log_value;
 
 const MAX_AUTH_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_CA_BUNDLE_BYTES: usize = 1024 * 1024;
@@ -165,6 +167,7 @@ impl KubernetesAuthorizer {
             .api_url
             .join(path)
             .map_err(|e| AuthError::Unavailable(format!("invalid Kubernetes API URL: {e}")))?;
+        let started = Instant::now();
         let response = self
             .http
             .post(url)
@@ -172,14 +175,24 @@ impl KubernetesAuthorizer {
             .json(body)
             .send()
             .await
-            .map_err(|e| AuthError::Unavailable(format!("Kubernetes API request failed: {e}")))?;
+            .map_err(|error| {
+                AuthError::Unavailable(format!(
+                    "Kubernetes API request failed ({})",
+                    transport_error_kind(&error)
+                ))
+            })?;
 
         let status = response.status();
         let body = read_limited_auth_response(response).await?;
+        tracing::debug!(
+            path = %sanitize_log_value(path, 256),
+            status = status.as_u16(),
+            elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "Kubernetes API request completed"
+        );
         if !status.is_success() {
-            let detail = truncate(&String::from_utf8_lossy(&body), 512);
             return Err(AuthError::Unavailable(format!(
-                "Kubernetes API returned HTTP {status}: {detail}"
+                "Kubernetes API returned HTTP {status}"
             )));
         }
         serde_json::from_slice(&body)
@@ -196,11 +209,12 @@ async fn read_limited_auth_response(mut response: reqwest::Response) -> Result<V
         )));
     }
     let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| AuthError::Unavailable(format!("could not read auth response: {e}")))?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        AuthError::Unavailable(format!(
+            "could not read auth response ({})",
+            transport_error_kind(&error)
+        ))
+    })? {
         if body.len().saturating_add(chunk.len()) > MAX_AUTH_RESPONSE_BYTES {
             return Err(AuthError::Unavailable(format!(
                 "the Kubernetes API response is larger than {MAX_AUTH_RESPONSE_BYTES} bytes"
@@ -227,7 +241,8 @@ impl RequestAuthorizer for KubernetesAuthorizer {
                     "spec": { "token": caller_token }
                 }),
             )
-            .await?;
+            .await
+            .map_err(|error| redact_auth_error(error, &caller_token))?;
 
         let status = review
             .status
@@ -248,6 +263,11 @@ impl RequestAuthorizer for KubernetesAuthorizer {
                 "TokenReview returned an empty username".to_owned(),
             ));
         }
+        tracing::debug!(
+            user = %sanitize_log_value(&user.username, 128),
+            groups = user.groups.len(),
+            "TokenReview authenticated the caller"
+        );
 
         let mut spec = serde_json::Map::new();
         spec.insert("user".to_owned(), json!(user.username));
@@ -274,7 +294,8 @@ impl RequestAuthorizer for KubernetesAuthorizer {
                     "spec": spec
                 }),
             )
-            .await?;
+            .await
+            .map_err(|error| redact_auth_error(error, &caller_token))?;
 
         let status = review.status.ok_or_else(|| {
             AuthError::Unavailable("SubjectAccessReview returned no status".to_owned())
@@ -285,19 +306,55 @@ impl RequestAuthorizer for KubernetesAuthorizer {
             )));
         }
         if !status.allowed {
-            return Err(AuthError::Forbidden(
-                status
-                    .reason
-                    .filter(|reason| !reason.is_empty())
-                    .unwrap_or_else(|| "the caller cannot create the solver resource".to_owned()),
-            ));
+            let reason = status
+                .reason
+                .filter(|reason| !reason.is_empty())
+                .unwrap_or_else(|| "the caller cannot create the solver resource".to_owned());
+            tracing::warn!(
+                user = %sanitize_log_value(&user.username, 128),
+                reason = %sanitize_log_value(&reason, 256),
+                "SubjectAccessReview denied the caller"
+            );
+            return Err(AuthError::Forbidden(reason));
         }
 
+        tracing::debug!(
+            user = %sanitize_log_value(&user.username, 128),
+            "SubjectAccessReview allowed the caller"
+        );
         Ok(Identity {
             username: user.username,
             groups: user.groups,
             uid: user.uid,
         })
+    }
+}
+
+fn transport_error_kind(error: &reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        "timeout"
+    } else if error.is_connect() {
+        "connect"
+    } else if error.is_body() {
+        "body"
+    } else if error.is_decode() {
+        "decode"
+    } else if error.is_request() {
+        "request"
+    } else {
+        "transport"
+    }
+}
+
+fn redact_auth_error(error: AuthError, secret: &str) -> AuthError {
+    if secret.is_empty() {
+        return error;
+    }
+    let redact = |message: String| message.replace(secret, "[REDACTED]");
+    match error {
+        AuthError::Unauthenticated(message) => AuthError::Unauthenticated(redact(message)),
+        AuthError::Forbidden(message) => AuthError::Forbidden(redact(message)),
+        AuthError::Unavailable(message) => AuthError::Unavailable(redact(message)),
     }
 }
 
@@ -323,17 +380,6 @@ fn bearer_token(authorization: Option<&str>) -> Result<String, AuthError> {
         ));
     }
     Ok(token.to_owned())
-}
-
-fn truncate(value: &str, max: usize) -> String {
-    if value.len() <= max {
-        return value.to_owned();
-    }
-    let mut end = max;
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &value[..end])
 }
 
 #[derive(Debug, Deserialize)]
@@ -409,8 +455,13 @@ mod tests {
     }
 
     #[test]
-    fn truncates_auth_errors() {
-        assert_eq!(truncate("short", 10), "short");
-        assert_eq!(truncate("abcdef", 3), "abc…");
+    fn redacts_tokens_from_auth_errors() {
+        let error = redact_auth_error(
+            AuthError::Unavailable("request token abc failed".to_owned()),
+            "abc",
+        );
+        let message = error.to_string();
+        assert!(!message.contains("abc"));
+        assert!(message.contains("[REDACTED]"));
     }
 }

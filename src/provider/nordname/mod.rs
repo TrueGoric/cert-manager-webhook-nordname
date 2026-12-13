@@ -104,6 +104,13 @@ impl NordNameProvider {
             .await
             .map_err(provider_error)?;
 
+        tracing::debug!(
+            zone = %record.zone,
+            name = %record.absolute_name(),
+            zone_records = records.len(),
+            "checking for an existing ACME challenge TXT record"
+        );
+
         if records
             .iter()
             .any(|existing| record_matches(existing, record))
@@ -149,6 +156,14 @@ impl NordNameProvider {
             .iter()
             .filter(|existing| record_matches(existing, record))
             .collect();
+
+        tracing::debug!(
+            zone = %record.zone,
+            name = %record.absolute_name(),
+            zone_records = records.len(),
+            matching_records = matching.len(),
+            "matched ACME challenge TXT records for cleanup"
+        );
 
         if matching.is_empty() {
             tracing::debug!(
