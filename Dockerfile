@@ -12,7 +12,7 @@ RUN cargo fetch --locked
 COPY src ./src
 RUN cargo build --release --locked
 
-FROM gcr.io/distroless/cc-debian12:nonroot@sha256:777e96cf322c46bc32aca926c263624c4dc8d7cf37e2fa65ba2c7e697318ebbb
+FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 
 COPY --from=builder /build/target/release/acme-solver /usr/local/bin/acme-solver
 
