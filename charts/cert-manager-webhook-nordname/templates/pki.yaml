@@ -1,0 +1,37 @@
+{{- if .Values.issuer.create }}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ include "cert-manager-webhook-nordname.fullname" . }}-selfsign
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cert-manager-webhook-nordname.labels" . | nindent 4 }}
+spec:
+  selfSigned: {}
+{{- end }}
+{{- if .Values.certificate.create }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "cert-manager-webhook-nordname.fullname" . }}-webhook-tls
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cert-manager-webhook-nordname.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "cert-manager-webhook-nordname.tlsSecretName" . }}
+  duration: {{ .Values.certificate.duration }}
+  renewBefore: {{ .Values.certificate.renewBefore }}
+  usages:
+    - server auth
+  privateKey:
+    {{- toYaml .Values.certificate.privateKey | nindent 4 }}
+  dnsNames:
+    - {{ include "cert-manager-webhook-nordname.fullname" . }}
+    - {{ printf "%s.%s" (include "cert-manager-webhook-nordname.fullname" .) .Release.Namespace }}
+    - {{ printf "%s.%s.svc" (include "cert-manager-webhook-nordname.fullname" .) .Release.Namespace }}
+    - {{ printf "%s.%s.svc.cluster.local" (include "cert-manager-webhook-nordname.fullname" .) .Release.Namespace }}
+  issuerRef:
+    name: {{ include "cert-manager-webhook-nordname.fullname" . }}-selfsign
+    kind: Issuer
+{{- end }}

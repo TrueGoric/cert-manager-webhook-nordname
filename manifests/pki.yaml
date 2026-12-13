@@ -1,0 +1,42 @@
+# The APIService uses a short-lived, self-signed serving certificate. The
+# certificate is its own trust anchor: cert-manager writes the same certificate
+# to `ca.crt`, and cainjector injects it into the APIService caBundle. This
+# avoids a separate, longer-lived CA whose rotation could leave the APIService
+# trusting a CA that no longer signed the serving certificate.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: acme-solver-selfsign
+  namespace: cert-manager-acme-nordname
+  labels:
+    app.kubernetes.io/name: acme-solver
+    app.kubernetes.io/part-of: cert-manager-webhook-nordname
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: acme-solver-webhook-tls
+  namespace: cert-manager-acme-nordname
+  labels:
+    app.kubernetes.io/name: acme-solver
+    app.kubernetes.io/part-of: cert-manager-webhook-nordname
+spec:
+  secretName: acme-solver-webhook-tls
+  duration: 168h # 7 days
+  renewBefore: 48h
+  usages:
+    - server auth
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Always
+  dnsNames:
+    - acme-solver
+    - acme-solver.cert-manager-acme-nordname
+    - acme-solver.cert-manager-acme-nordname.svc
+    - acme-solver.cert-manager-acme-nordname.svc.cluster.local
+  issuerRef:
+    name: acme-solver-selfsign
+    kind: Issuer

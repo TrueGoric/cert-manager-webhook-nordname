@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: acme-solver
+  namespace: cert-manager-acme-nordname
+  labels:
+    app.kubernetes.io/name: acme-solver
+    app.kubernetes.io/part-of: cert-manager-webhook-nordname
+spec:
+  type: ClusterIP
+  # APIService targets must listen on 443.
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: acme-solver

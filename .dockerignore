@@ -1,0 +1,13 @@
+target
+.git
+.github
+.gitignore
+charts
+examples
+manifests
+tests
+*.md
+api-nordname.yaml
+Cargo.lock.bak
+*.swp
+.DS_Store

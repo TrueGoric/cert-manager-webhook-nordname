@@ -1,0 +1,31 @@
+The NordName webhook has been installed as release {{ .Release.Name }} in
+namespace {{ .Release.Namespace }}.
+
+Before the webhook can start, the secret {{ .Values.nordname.existingSecret }}
+must contain the NordName API key:
+
+  kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.nordname.existingSecret }} \
+    --from-literal={{ .Values.nordname.secretKey }}='<your-nordname-api-key>'
+
+{{- if .Values.apiservice.create }}
+
+Check the aggregated API service:
+
+  kubectl get apiservice v1alpha1.{{ .Values.config.groupName }}
+
+It should report Available=True after cert-manager has issued the serving
+certificate and cainjector has injected the CA bundle.
+{{- end }}
+
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.cilium.enabled) }}
+
+The chart installed a standard Kubernetes NetworkPolicy. It restricts ingress
+to the webhook port; set networkPolicy.ingress.from to limit callers further.
+{{- end }}
+
+{{- if and .Values.networkPolicy.enabled .Values.networkPolicy.cilium.enabled }}
+
+The chart installed CiliumNetworkPolicies. Verify that the NordName API hosts
+in networkPolicy.cilium.nordnameHosts match NORDNAME_API_URL and
+NORDNAME_ALLOWED_HOSTS.
+{{- end }}

@@ -1,0 +1,89 @@
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.cilium.enabled) }}
+# Portable policy for clusters that do not run Cilium. It restricts ingress to
+# the webhook port; set networkPolicy.ingress.from to narrow the sources.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "cert-manager-webhook-nordname.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cert-manager-webhook-nordname.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cert-manager-webhook-nordname.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: {{ .Values.containerPort }}
+          protocol: TCP
+      {{- with .Values.networkPolicy.ingress.from }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- if and .Values.networkPolicy.enabled .Values.networkPolicy.cilium.enabled }}
+# Cilium-specific policy with kube-apiserver/host ingress and NordName FQDN
+# egress. This is optional so the chart remains portable to other CNIs.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "cert-manager-webhook-nordname.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cert-manager-webhook-nordname.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "cert-manager-webhook-nordname.selectorLabels" . | nindent 6 }}
+  ingress:
+    {{- with .Values.networkPolicy.cilium.ingressFromEntities }}
+    - fromEntities:
+        {{- toYaml . | nindent 8 }}
+      toPorts:
+        - ports:
+            - port: {{ $.Values.containerPort | quote }}
+              protocol: TCP
+    {{- end }}
+  egress:
+    - toEntities:
+        - kube-apiserver
+    - toServices:
+        - k8sService:
+            serviceName: kubernetes
+            namespace: default
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "cert-manager-webhook-nordname.fullname" . }}-nordname
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cert-manager-webhook-nordname.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "cert-manager-webhook-nordname.selectorLabels" . | nindent 6 }}
+  egress:
+    {{- with .Values.networkPolicy.cilium.nordnameHosts }}
+    - toFQDNs:
+        {{- range . }}
+        - matchName: {{ . | quote }}
+        {{- end }}
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    {{- end }}
+{{- end }}

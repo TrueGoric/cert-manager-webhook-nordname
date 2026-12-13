@@ -1,0 +1,16 @@
+apiVersion: v2
+name: cert-manager-webhook-nordname
+description: cert-manager ACME DNS-01 webhook solver for NordName
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/TrueGoric/cert-manager-webhook-nordname
+sources:
+  - https://github.com/TrueGoric/cert-manager-webhook-nordname
+keywords:
+  - cert-manager
+  - acme
+  - dns01
+  - nordname
+maintainers:
+  - name: TrueGoric

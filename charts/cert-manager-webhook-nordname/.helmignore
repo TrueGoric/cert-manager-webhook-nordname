@@ -1,0 +1,10 @@
+.DS_Store
+.git/
+.gitignore
+.helmignore
+*.tmp
+*.swp
+*.bak
+*.tgz
+.vscode/
+.idea/

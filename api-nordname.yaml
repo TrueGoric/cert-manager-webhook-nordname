@@ -1,0 +1,5483 @@
+openapi: 3.1.0
+info:
+  title: NordName API Documentation
+  version: "3.0"
+  description: API documentation for domain, contact, TLD, and promotional endpoints
+  contact:
+    email: api@nordname.com
+servers:
+  - url: https://api.nordname.fi/api/v3
+  - url: https://api.ote.nordname.fi/api/v3
+security:
+  - ApiKeyAuth: []
+  - BearerAuth:
+      - read
+      - write
+paths:
+  /domain/availability:
+    get:
+      tags:
+        - domain
+      summary: Check availabillity and price of a domain
+      description: >
+        This method checks whether a particular domain is available for
+        registration.
+
+
+        If the check for a particular domain fails, then the `avail` status is
+        returned as null and 
+
+        the error is mentioned in the `error_message` field.
+
+
+        When `check_price` is true, prices will be calculated with VAT based on:
+
+        - The authenticated user's customer VAT rate (if logged in)
+
+        - The `X-Billing-Country` header value (if not logged in)
+      operationId: domain_availability
+      parameters:
+        - $ref: "#/components/parameters/XCurrency"
+        - name: domain
+          in: query
+          description: Domain name(s) to check. Internationalised domain names (IDNs) must
+            be given in punycode (A-label) form, e.g. `xn--kknen-fraa0m.fi`;
+            Unicode names are rejected with `400`.
+          required: true
+          schema:
+            type: array
+            items:
+              type: string
+              examples:
+                - example.com
+          explode: false
+          style: form
+        - name: check_price
+          in: query
+          description: Do you wish for the domain registration or transfer price to be
+            calculated and returned?
+          required: false
+          schema:
+            type: boolean
+        - name: X-Billing-Country
+          in: header
+          required: false
+          description: >
+            Billing country name for guest users. Used to calculate
+            VAT-inclusive prices when `check_price` is true.
+
+            Required if user is not logged in and `check_price` is true.
+
+            If not provided for guest users, prices will be returned without
+            VAT.
+          schema:
+            type: string
+          example: FI
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DomainAvailability"
+              example:
+                - domain: exampledomain.eu
+                  avail: true
+                  is_premium: false
+                  prices:
+                    register:
+                      price:
+                        net_price: 15
+                        gross_price: 15
+                      standard_price:
+                        net_price: 20
+                        gross_price: 20
+                    transfer:
+                      price:
+                        net_price: 15
+                        gross_price: 15
+                      standard_price: null
+                    renew:
+                      price:
+                        net_price: 15
+                        gross_price: 15
+                      standard_price: null
+                - domain: bad-domain
+                  tld: ""
+                  avail: null
+                  is_premium: null
+                  prices: null
+                  error_message: Invalid domain or hostname
+        "400":
+          description: No domain name provided, too many domains, or invalid check_price
+            value
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain/suggestions:
+    get:
+      tags:
+        - domain
+      summary: Get domain suggestions
+      description: This method gets domain suggestions for the user's search query
+      operationId: domain_suggestions
+      parameters:
+        - name: query
+          in: query
+          description: Domain name to check
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+              example:
+                - suggestion1.com
+                - suggestion2.net
+                - suggestmesometh.ing
+        "400":
+          description: No query provided
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain:
+    get:
+      tags:
+        - domain
+      summary: List domain names owned by current user
+      description: This method fetches all domain names belonging to currently logged
+        in (or verified by API token) user alongside with some additional info
+      operationId: list
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+        - $ref: "#/components/parameters/sort"
+        - name: search
+          in: query
+          description: "Search keyword. Matches part of the domain name in either form:
+            punycode (`xn--hy-viaa5g`) or Unicode (`hääyö`)."
+          schema:
+            type: string
+        - name: show_deleted
+          in: query
+          description: Do you wish to also list domain names that have status Deleted or
+            Transferred Out?
+          schema:
+            type: boolean
+        - name: needs_registrant_verification
+          in: query
+          description: >
+            When `true`, only domain names which still require registrant
+            verification are returned. These domains may already be suspended
+            due to failed verification, or may soon be if verification is not
+            completed. If `false` or omitted, no such filter is applied.
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomainList"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "500":
+          description: Uncategorized server internal error
+  /export-domains:
+    get:
+      tags:
+        - domain
+      summary: Export all domain names owned by current user as CSV
+      description: >
+        Downloads a CSV file of every domain name belonging to the currently
+        logged in (or verified by API token) user.
+
+
+        By default, domains with status `Deleted` or `Transferred Out` are
+        omitted. Set `show_deleted` to `true` to include them.
+
+
+        Columns: `domain`, `tld`, `status`, `auto_renew`, `is_premium`,
+        `transferlock_enabled`, `privacy_enabled`, `registered_at`,
+        `expires_at`, `registrant`, `admin`, `tech`, `billing`, `ns1`–`ns10`.
+
+
+        Contact columns contain Domain Contact IDs. Boolean columns are `true`
+        or `false`. Datetimes are UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`). Missing
+        nameservers and contacts are empty cells.
+
+
+        The response is CSV (not JSON), with `Content-Disposition: attachment`
+        so clients can save it as `domains.csv`.
+      operationId: export_domains
+      parameters:
+        - name: show_deleted
+          in: query
+          description: Do you wish to also list domain names that have status Deleted or
+            Transferred Out?
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: CSV file of domain names
+          content:
+            text/csv:
+              schema:
+                type: string
+                examples:
+                  - |
+                    domain,tld,status,auto_renew,is_premium,transferlock_enabled,privacy_enabled,registered_at,expires_at,registrant,admin,tech,billing,ns1,ns2,ns3,ns4,ns5,ns6,ns7,ns8,ns9,ns10
+                    example.com,com,Active,true,false,true,false,2024-08-20T12:20:40Z,2026-08-20T12:20:40Z,abcde12345,abcdefghij,abcdefghij,abcdefghij,ns1.example.net,ns2.example.net,,,,,,,,
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              example: attachment; filename="domains.csv"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "500":
+          description: Uncategorized server internal error
+  /domain/register/{domain}:
+    post:
+      tags:
+        - domain
+      summary: Register a new domain
+      description: >
+        This method registers a new domain name for the specified number of
+        years with the specified properties. The domain is added onto the
+        reseller's account.
+
+
+        **Note! If TLD supports, WHOIS protection gets enabled by default. It
+        can be disabled with the changePrivacy function.**
+      parameters:
+        - name: domain
+          in: path
+          description: Domain name to register. Internationalised domain names (IDNs) must
+            be given in punycode (A-label) form, e.g. `xn--kknen-fraa0m.fi`;
+            Unicode names are rejected with `400`.
+          required: true
+          schema:
+            type: string
+        - name: years
+          in: query
+          description: The number of years to register the domain for.
+          required: true
+          schema:
+            type: integer
+        - name: registrant
+          in: query
+          description: Registrant contact ID
+          required: true
+          schema:
+            type: string
+        - name: auto_renew
+          in: query
+          description: Whether to enable Automatic Renewal on the domain. Default is false.
+          schema:
+            type: boolean
+        - name: admin
+          in: query
+          description: Administrative contact ID
+          schema:
+            type: string
+        - name: tech
+          in: query
+          description: Technical contact ID
+          schema:
+            type: string
+        - name: billing
+          in: query
+          description: Billing contact ID
+          schema:
+            type: string
+        - name: nameservers
+          in: query
+          description: The nameservers to put on the domain. At least 2 nameservers are
+            always required, but the maximum amount of nameservers may vary with
+            different TLDs. 10 nameservers is however the greatest it can go.
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: false
+        - name: bundles
+          in: query
+          description: Bundle domain names to register in the same operation. Any bundle
+            offers are available from the TLD information call. For example, you
+            can provide example.com here when registering example.fi, if the fi
+            TLD offers .com as a bundle promo.
+          schema:
+            type: array
+            items:
+              type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "201":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "202":
+          description: Your request couldn't have been processed live, so it got queued at
+            the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "412":
+          description: There already exists a operation of the same type for this object
+            which is pending. Wait for it to complete.
+        "500":
+          description: Uncategorized server internal error
+        "502":
+          description: Unexpected response from the registry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /domain/transfer/{domain}:
+    post:
+      tags:
+        - domain
+      summary: Transfer a domain
+      description: >
+        This method initiates a transfer order for the specified domain.
+        Transfers of some TLDs are processed instantly, but some can take up to
+        7 days and require a confirmation by the Admin Contact. See Transfer
+        Procedure at https://nordname.com/tld/[tld] for more information. The
+        transfer status can be later on checked using the Check Operation Status
+        method.
+
+        **Note! If TLD supports, WHOIS protection gets enabled by default. It
+        can be disabled with the changePrivacy function.**
+      parameters:
+        - name: domain
+          in: path
+          description: The domain to be transferred. Internationalised domain names (IDNs)
+            must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          required: true
+          schema:
+            type: string
+        - name: auth_code
+          in: query
+          description: The Authentication Code / EPP Code to authorize the transfer with.
+            Not all TLDs support this, but those that support require it.
+          schema:
+            type: string
+        - name: auto_renew
+          in: query
+          description: Whether to enable Automatic Renewal on the domain. Default is false.
+          schema:
+            type: boolean
+        - name: clear_dnssec
+          in: query
+          description: Whether to remove all DNSSEC data (DS/DNSKEY records) at the
+            registry once the transfer completes. Default is true. The current
+            DNSSEC settings cannot be imported during a transfer, so we
+            recommend keeping the default and enabling DNSSEC again after the
+            transfer.
+          schema:
+            type: boolean
+            default: true
+        - name: registrant
+          in: query
+          required: true
+          description: Registrant contact ID
+          schema:
+            type: string
+        - name: admin
+          in: query
+          description: Administrative contact ID
+          schema:
+            type: string
+        - name: tech
+          in: query
+          description: Technical contact ID
+          schema:
+            type: string
+        - name: billing
+          in: query
+          description: Billing contact ID
+          schema:
+            type: string
+        - name: bundles
+          in: query
+          description: Bundle domain names to register in the same operation. Any bundle
+            offers are available from the TLD information call. For example, you
+            can provide example.com here when transferring example.fi, if the fi
+            TLD offers .com as a bundle promo.
+          schema:
+            type: array
+            items:
+              type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "201":
+          description: Transfer completed successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "202":
+          description: Your request couldn't have been processed live, so it got queued at
+            the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "400":
+          description: Invalid authorization code, domain is locked, or the domain is
+            already transferring.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "406":
+          description: Domain already exists under this customer account.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412":
+          description: There already exists a operation of the same type for this object
+            which is pending. Wait for it to complete.
+        "500":
+          description: Uncategorized server internal error
+        "502":
+          description: Unexpected response from the registry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /domain/{domain}/renew:
+    post:
+      tags:
+        - domain
+      summary: Renew a domain
+      description: >
+        This method renews an existing domain name for the specified number of
+        years. 
+
+        The domain must be active and owned by the authenticated user. 
+
+        The renewal will extend the domain's expiration date.
+      parameters:
+        - name: domain
+          in: path
+          description: Domain name to renew. Internationalised domain names (IDNs) must be
+            given in punycode (A-label) form, e.g. `xn--kknen-fraa0m.fi`;
+            Unicode names are rejected with `400`.
+          required: true
+          schema:
+            type: string
+        - name: years
+          in: query
+          description: The number of years to renew the domain for (1-10 years depending
+            on TLD policy)
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10
+        - name: bundles
+          in: query
+          description: Bundle domain names to register in the same operation. Any bundle
+            offers are available from the TLD information call. For example, you
+            can provide example.com here when renewing example.fi, if the fi TLD
+            offers .com as a bundle promo.
+          schema:
+            type: array
+            items:
+              type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Renewal completed successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    example: 200
+                  detail:
+                    type: string
+                    example: Domain renewed successfully
+                  domain:
+                    type: string
+                    example: example.com
+                  years:
+                    type: integer
+                    example: 1
+        "202":
+          description: Renewal request accepted and queued for processing
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    example: 202
+                  detail:
+                    type: string
+                    example: Renewal queued for processing
+                  domain:
+                    type: string
+                    example: example.com
+                  years:
+                    type: integer
+                    example: 1
+        "400":
+          description: Bad request - invalid parameters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412":
+          description: Domain is not eligible for renewal (e.g., not renewable, locked, or
+            already has pending renewal operation)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /domain/{domain}/feature/auto_renew:
+    put:
+      tags:
+        - domain
+      summary: Change auto renew for a domain
+      description: This method changes the Auto Renew setting on specified domain
+        located on your account.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain name to change auto_renew. Internationalised domain names
+            (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: auto_renew
+          in: query
+          required: true
+          description: New auto_renew value
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "405":
+          description: Auto Renew is not allowed in this TLD or Auto Renew is already set
+            to provided value
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain/{domain}/feature/privacy:
+    put:
+      tags:
+        - domain
+      summary: Change privacy for a domain
+      description: This method changes the Privacy setting on specified domain located
+        on your account.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain name to change privacy. Internationalised domain names
+            (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: privacy
+          in: query
+          required: true
+          description: New privacy value
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "405":
+          description: Privacy is not allowed in this TLD or Privacy is already set to
+            provided value
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain/{domain}/feature/transfer_lock:
+    put:
+      tags:
+        - domain
+      summary: Change transfer lock for a domain
+      description: This method changes the Transfer Lock setting on specified domain
+        located on your account.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain name to change transfer_lock. Internationalised domain names
+            (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: transfer_lock
+          in: query
+          required: true
+          description: New transfer_lock value
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "202":
+          description: Your request couldn't have been processed live, so it got queued at
+            the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "405":
+          description: Transfer Lock is not allowed in this TLD or Transfer Lock is
+            already set to provided value
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412":
+          description: There already exists a operation of the same type for this object
+            which is pending. Wait for it to complete.
+        "500":
+          description: Uncategorized server internal error
+        "502":
+          description: Unexpected response from the registry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /domain/{domain}/feature/enable_dnssec_automation:
+    put:
+      tags:
+        - domain
+      summary: Change DNSSEC automation for a domain
+      description: Enable or disable automated DNSSEC bootstrapping (RFC 9615) and
+        delegation trust maintenance (RFC 7344) for the specified domain. This
+        setting is forced to false when DNSSEC automation is disabled on the Top
+        Level Domain.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain name to change enable_dnssec_automation. Internationalised
+            domain names (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: enable_dnssec_automation
+          in: query
+          required: true
+          description: New enable_dnssec_automation value
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "405":
+          description: DNSSEC automation is not allowed for this TLD or is already set to
+            the provided value
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain/{domain}/change_nameservers:
+    put:
+      tags:
+        - domain
+      summary: Change nameservers for specified domain.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain for nameserver change. Internationalised domain names (IDNs)
+            must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: nameservers
+          in: query
+          required: true
+          description: New nameservers full names
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: false
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successfull
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "202":
+          description: Your request couldn't have been processed live, so it got queued at
+            the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "400":
+          description: Invalid arguments provided. For detail see response content.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412":
+          description: There already exists a operation of the same type for this object
+            which is pending. Wait for it to complete.
+        "500":
+          description: Uncategorized server internal error
+        "502":
+          description: Unexpected response from the registry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /domain/{domain}/change_contacts:
+    put:
+      tags:
+        - domain
+      summary: Change contacts for specified domain.
+      description: Change admin, tech and billing contact for specified domain. You
+        can change one contact without changing the others, but you can't remove
+        current contact without providing a new one.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain for nameserver change. Internationalised domain names (IDNs)
+            must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: admin
+          in: query
+          required: true
+          description: New adminintrator contact name
+          schema:
+            type: string
+        - name: tech
+          in: query
+          required: true
+          description: New technical contact name
+          schema:
+            type: string
+        - name: billing
+          in: query
+          required: true
+          description: New billing contact name
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Contacts for the domain have been changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "202":
+          description: Your request couldn't have been processed live, so it got queued at
+            the server.
+        "400":
+          description: Invalid arguments provided.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412":
+          description: There already exists a operation of the same type for this object
+            which is pending. Wait for it to complete.
+        "500":
+          description: Uncategorized server internal error
+        "502":
+          description: Unexpected response from the registry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /domain/{domain}:
+    get:
+      tags:
+        - domain
+      summary: Get detailed info of given domain
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain to query. Internationalised domain names (IDNs) must be
+            given in punycode (A-label) form, e.g. `xn--kknen-fraa0m.fi`;
+            Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Domain"
+        "400":
+          description: The domain name is not in punycode (A-label) form
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain/{domain}/registrar_lock:
+    put:
+      tags:
+        - domain
+      summary: Order, enable, disable or cancel the Registrar Lock
+      description: >
+        The Registrar Lock sets clientUpdateProhibited at the registry. While it
+        is on, no change can be
+
+        made to the domain except renewing it and switching auto-renew.
+
+
+        - `{"enabled": true}` on an unpaid service charges your account balance
+        for the service.
+
+        - `{"enabled": true}` returns 202 with a `passphrase`. Send it back
+        within 30 minutes with
+          `{"enabled": true, "passphrase": "..."}` to set the lock.
+        - `{"enabled": false, "passphrase": "..."}` removes the lock.
+
+        - `{"cancel": true}` stops renewing the service with the domain;
+        `{"cancel": false}` undoes that.
+      parameters:
+        - name: domain
+          in: path
+          description: Internationalised domain names (IDNs) must be given in punycode
+            (A-label) form, e.g. `xn--kknen-fraa0m.fi`; Unicode names are
+            rejected with `400`.
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                passphrase:
+                  type: string
+                cancel:
+                  type: boolean
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AddonServiceResult"
+        "202":
+          description: "Started but not done: waiting for the passphrase, the unlock key,
+            the registry or customer support. The body says which."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AddonServiceResult"
+        "400":
+          description: Invalid body, wrong passphrase or unlock key, invalid authorised
+            persons, or the service was not ordered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "402":
+          description: The service is not paid and the customer has no monthly billing.
+            Order it through the shopping cart.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Domain not found
+        "405":
+          description: The service is already in the requested state, or cannot be changed
+            this way.
+        "409":
+          description: The other lock of the domain is on.
+        "412":
+          description: The domain is not active.
+  /domain/{domain}/registry_lock:
+    put:
+      tags:
+        - domain
+      summary: Order, enable, disable or cancel the Registry Lock
+      description: >
+        With a Registry Lock the registry refuses changes until an authorised
+        person approves them.
+
+
+        - `{"enabled": true, "authorised_persons": [...]}` sets the lock (200)
+        or asks customer support to
+          set it (202), as the TLD says. An unpaid service will be charged from account balance.
+        - `{"enabled": false}` asks customer support to remove the lock (202),
+        or, where the registry sends
+          an unlock key, sends the key to authorised person `person_index` (202, `key_sent_to`).
+          `{"enabled": false, "auth_key": "..."}` then removes it.
+        - `{"cancel": true}` stops renewing the service with the domain;
+        `{"cancel": false}` undoes that.
+      parameters:
+        - name: domain
+          in: path
+          description: Internationalised domain names (IDNs) must be given in punycode
+            (A-label) form, e.g. `xn--kknen-fraa0m.fi`; Unicode names are
+            rejected with `400`.
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                authorised_persons:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/AuthorisedPerson"
+                person_index:
+                  type: integer
+                  description: 1-based authorised person who gets the unlock key. Default 1.
+                auth_key:
+                  type: string
+                cancel:
+                  type: boolean
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AddonServiceResult"
+        "202":
+          description: "Started but not done: waiting for the passphrase, the unlock key,
+            the registry or customer support. The body says which."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AddonServiceResult"
+        "400":
+          description: Invalid body, wrong passphrase or unlock key, invalid authorised
+            persons, or the service was not ordered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "402":
+          description: The service is not paid and the customer has no monthly billing.
+            Order it through the shopping cart.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Domain not found
+        "405":
+          description: The service is already in the requested state, or cannot be changed
+            this way.
+        "409":
+          description: The other lock of the domain is on.
+        "412":
+          description: The domain is not active.
+  /domain/{domain}/price:
+    get:
+      tags:
+        - domain
+      summary: Query domain price
+      description: >
+        Get prices for a domain name. The domain does not need to be registered
+        at NordName.
+
+        - For a domain in your account, the prices of that domain are returned.
+
+        - For any other domain, prices are based on a registry check (premium
+        domains) and the
+          price list of the Top Level Domain.
+
+        Prices are calculated with VAT based on the authenticated user's
+        customer VAT rate.
+      parameters:
+        - $ref: "#/components/parameters/XCurrency"
+        - name: domain
+          in: path
+          required: true
+          description: Domain to query. Internationalised domain names (IDNs) must be
+            given in punycode (A-label) form, e.g. `xn--kknen-fraa0m.fi`;
+            Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  domain:
+                    type: string
+                  prices:
+                    $ref: "#/components/schemas/ExistingDomainPrice"
+                  addon_services:
+                    type: object
+                    description: The addon services the TLD offers, with a price.
+                    properties:
+                      registrar_lock:
+                        $ref: "#/components/schemas/AddonServicePrice"
+                      registry_lock:
+                        $ref: "#/components/schemas/AddonServicePrice"
+                      trustee_service:
+                        $ref: "#/components/schemas/AddonServicePrice"
+        "400":
+          description: Invalid domain name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Top Level Domain not supported or price not available for the domain
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+        "502":
+          description: Checking the domain price from the registry failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /domain/{domain}/verification/{type}/resend:
+    put:
+      tags:
+        - domain
+      summary: Resend verification email
+      description: This method resends the verification email for the type of verification
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: The domain whose verification is to be resent. Internationalised
+            domain names (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: type
+          in: path
+          required: true
+          description: Type of verification to resend
+          schema:
+            type: string
+            enum:
+              - registrant
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "202":
+          description: So far so good. Operation could not be processed live so it has
+            been queued. You can use the operation ID to check when operation
+            has been completed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "400":
+          description: Invalid arguments provided.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+        "502":
+          description: Unexpected response from the registry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /domain/{domain}/retrieve_auth_code:
+    put:
+      tags:
+        - domain
+      summary: Retrieve EPP (Authorization Code) Code
+      description: This method retrieves the EPP code of a particular domain and
+        either returns it or sends to the email of the domain registrant
+        (owner).
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: The domain whose EPP is to be retrieved. Internationalised domain
+            names (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: mode
+          in: query
+          required: true
+          description: Should the code be returned in the response or sent to the
+            Registrant Email?
+          schema:
+            type: string
+            enum:
+              - send_to_registrant
+              - return_in_response
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/Success"
+                  - $ref: "#/components/schemas/RetrieveAuthCodeSuccess"
+        "202":
+          description: So far so good. Operation could not be processed live so it has
+            been queued. You can use the operation ID to check when operation
+            has been completed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "400":
+          description: Invalid arguments provided.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+        "502":
+          description: Unexpected response from the registry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /domain/{domain}/init_dns_zone:
+    post:
+      tags:
+        - domain
+      summary: Initialize DNS Zone
+      description: Initialize DNS Zone for specified domain. New zone already contains
+        one SOA record and a NS record for each of our nameservers that the
+        specified domain uses.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain for which a DNS Zone should be initialized.
+            Internationalised domain names (IDNs) must be given in punycode
+            (A-label) form, e.g. `xn--kknen-fraa0m.fi`; Unicode names are
+            rejected with `400`.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                zone_type:
+                  type: string
+                  enum:
+                    - PRIMARY
+                    - SECONDARY
+                  default: PRIMARY
+                master_ip:
+                  type: string
+                  description: Required for a SECONDARY zone; the server the zone is transferred
+                    from.
+      responses:
+        "201":
+          description: Operation successfull
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "400":
+          description: DNS Zone for this domain exists already
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain/{domain}/get_dns_zone:
+    get:
+      tags:
+        - domain
+      summary: Get DNS Zone records.
+      description: Get DNS records belonging to specified domain's DNS Zone.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain of the DNS Zone to add the record to. Internationalised
+            domain names (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: DNS Records fetched successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DNSRecordList"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain or Zone for this domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain/{domain}/add_dns_record:
+    post:
+      tags:
+        - domain
+      summary: Add a DNS record
+      description: Add a DNS record to specified domain's DNS Zone. Adding SOA and NS
+        records is impossible.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain of the DNS Zone to add the record to. Internationalised
+            domain names (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: name
+          in: query
+          required: false
+          description: Name of the domain that the record refers to. Default is "@", which
+            means the domain from path.
+          schema:
+            type: string
+        - name: type
+          in: query
+          required: true
+          description: "DNS Record type: A, AAAA, ALIAS, CAA, CNAME, MX, SRV, TXT, TLSA,
+            SSHFP, HTTPS, SVCB"
+          schema:
+            type: string
+            enum:
+              - A
+              - AAAA
+              - ALIAS
+              - CAA
+              - CNAME
+              - MX
+              - SRV
+              - TXT
+              - TLSA
+              - SSHFP
+              - HTTPS
+              - SVCB
+        - name: ttl
+          in: query
+          required: true
+          description: TTL, Time To Live - how long a DNS resolver can cache this record.
+          schema:
+            type: number
+        - name: content
+          in: query
+          required: true
+          description: >
+            Content of the DNS record depends on its type. Examples:
+
+            - A: IPv4 address (e.g. `10.0.0.1`)
+
+            - TLSA: `usage selector matching_type certificate_association_data`
+              (e.g. `3 1 1 d2abde240d7cd3ee6b4b28c54df034b9799147fe3d9ac7bf3c319fafa5cabc12`).
+              usage 0-3, selector 0-1, matching_type 0–2; association data is hex
+              (64 chars for SHA-256, 128 for SHA-512, even-length hex for matching_type 0).
+            - SSHFP: `algorithm fingerprint_type fingerprint`
+              (e.g. `4 2 123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0`).
+              algorithm 1, 2, 3, 4 or 6; fingerprint_type 1 (SHA-1, 40 hex chars) or 2 (SHA-256, 64 hex chars).
+            - HTTPS, SVCB: `priority target [key=value ...]`
+              (e.g. `1 . alpn=h2,h3 ipv4hint=192.0.2.1` or `0 svc.example.net.`).
+              Priority 0 is an alias and has no parameters; the target is `.` or a host name.
+              Parameter keys: mandatory, alpn, no-default-alpn, port, ipv4hint, ech, ipv6hint,
+              or key7 to key65534. no-default-alpn requires alpn, and every key listed in
+              mandatory must be given.
+          schema:
+            type: string
+        - name: is_dynamic
+          in: query
+          required: false
+          description: When true, marks an A or AAAA record as updatable via `GET
+            /nic/update`. Ignored (treated as false) for other record types.
+          schema:
+            type: boolean
+            default: false
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successfull
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DNSRecord"
+        "400":
+          description: Required parameter invalid or missing, or an ALIAS record is added
+            while the domain has DNSSEC keys (ALIAS DNS records are incompatible
+            with DNSSEC).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Zone for this domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain/{domain}/delete_dns_record:
+    delete:
+      tags:
+        - domain
+      summary: Delete DNS record
+      description: Delete DNS record from specified domain's DNS Zone. Deleting SOA
+        and NS records is impossible.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain of the DNS Zone to delete the record from. Internationalised
+            domain names (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: id
+          required: true
+          in: query
+          description: Unique ID of the DNS record to edit - you can see records' IDs in a
+            getDNSZone response.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "400":
+          description: Required parameter invalid/missing or no change in parameters.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Zone for this domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain/{domain}/import_dns_zone:
+    post:
+      tags:
+        - domain
+      summary: Preview a BIND zone file import
+      description: >
+        Parse an uploaded BIND zone file and return a preview of records that
+        would be appended to the domain's DNS Zone.
+
+
+        **SOA and NS records are ignored as these are maintained by NordName.**
+
+
+        Other records are classified as:
+
+        - **parsed**: supported types (`A`, `AAAA`, `ALIAS`, `CAA`, `CNAME`,
+        `MX`, `SRV`, `TXT`, `TLSA`, `SSHFP`, `HTTPS`, `SVCB`) that pass
+        validation
+
+        - **invalid**: unparseable records, names outside the zone, TTL outside
+        3600–2147483647, or content that fails validation
+
+        - **unsupported**: record types that are not accepted by this API (for
+        example PTR, DNSKEY, DS, NAPTR)
+
+
+        Parsed records are stored in a short-lived import session (`import_id`,
+        15 minutes). Call `POST /domain/{domain}/confirm_dns_import` to append
+        them. The import is **append-only**; existing records (including locked
+        addon records) are not replaced.
+
+
+        `$INCLUDE` directives are rejected. If the zone is modified after this
+        preview, confirm returns HTTP 412 and the file must be uploaded again.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain of the DNS Zone to import records into. Internationalised
+            domain names (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: BIND zone file (UTF-8 text, max 1 MiB).
+      responses:
+        "200":
+          description: Zone file parsed. Review the summary and confirm to apply parsed
+            records.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BINDImportSummary"
+        "400":
+          description: Missing/empty/too large zone file, invalid UTF-8, or `$INCLUDE`
+            directive present.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "403":
+          description: The DNS zone is frozen/locked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Zone for this domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain/{domain}/confirm_dns_import:
+    post:
+      tags:
+        - domain
+      summary: Confirm a BIND zone file import
+      description: >
+        Append previously parsed DNS records from an `import_id` returned by
+        `POST /domain/{domain}/import_dns_zone`.
+
+
+        The import session is single-use. If the DNS Zone `modified` timestamp
+        changed after the preview, the request fails with HTTP 412 and the zone
+        file must be uploaded again. SOA and NS records from the original file
+        are never imported.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain of the DNS Zone to import records into. Internationalised
+            domain names (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - import_id
+              properties:
+                import_id:
+                  type: string
+                  description: Identifier returned by the import preview endpoint.
+                  examples:
+                    - a1b2c3d4e5f64789a0b1c2d3e4f50617
+      responses:
+        "200":
+          description: Parsed records were appended to the DNS Zone.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DNSRecordList"
+        "400":
+          description: Missing, expired, or mismatched import session, no parsed records
+            to import, or an ALIAS record is added while the domain has DNSSEC
+            keys (ALIAS DNS records are incompatible with DNSSEC).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "403":
+          description: The DNS zone is frozen/locked, or the import session belongs to
+            another user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Zone for this domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412":
+          description: The DNS zone was modified after the import summary was generated.
+            Upload the zone file again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain/{domain}/export_dns_zone:
+    get:
+      tags:
+        - domain
+      summary: Export DNS Zone as a BIND zone file
+      description: >
+        Download the domain's DNS Zone as a BIND zone file (`text/plain`).
+
+
+        **SOA and NS records are omitted** as these are maintained by NordName.
+        All other records on the zone are included, including locked addon
+        records.
+
+
+        The response is a BIND zone file (not JSON), with `Content-Disposition:
+        attachment` so clients can save it as `{domain}.zone`.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain of the DNS Zone to export. Internationalised domain names
+            (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: BIND zone file
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples:
+                  - |
+                    $ORIGIN example.com.
+                    $TTL 3600
+
+                    www 3600 IN A 1.2.3.4
+                    mail 3600 IN MX 10 mail.example.com.
+                    @ 3600 IN TXT "hello world"
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+                example: attachment; filename="example.com.zone"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Zone for this domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain/{domain}/set_dnssec:
+    put:
+      tags:
+        - domain
+      summary: Set dns keys for DNSSEC
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain to apply changes to. Internationalised domain names (IDNs)
+            must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - dnskey1
+                - dnskey2
+              properties:
+                dnskey1:
+                  $ref: "#/components/schemas/DNSKey"
+                dnskey2:
+                  $ref: "#/components/schemas/DNSKey"
+      responses:
+        "200":
+          description: DNS Keys have been set
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "202":
+          description: Your request couldn't have been processed live, so it got queued at
+            the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "400":
+          description: Required parameter invalid/missing, no change in parameters, or the
+            domain's DNS zone has ALIAS records, which are incompatible with
+            DNSSEC.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412":
+          description: There already exists a operation of the same type for this object
+            which is pending. Wait for it to complete.
+        "500":
+          description: Uncategorized server internal error
+        "502":
+          description: Unexpected response from the registry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /domain/{domain}/run_dnssec_automation:
+    post:
+      tags:
+        - domain
+      summary: Run DNSSEC automation now
+      description: Schedules a DNSSEC automation run for the domain as a background
+        job. The run reads the CDNSKEY records from the domain's nameservers and
+        applies any proposed DNSKEY change at the registry. The result is shown
+        in `dnssec_automation` of the domain details. The same run is scheduled
+        automatically after a nameserver change.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain to run DNSSEC automation for. Internationalised domain names
+            (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "202":
+          description: The run has been scheduled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "400":
+          description: The domain is not active.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "405":
+          description: The TLD does not support DNSSEC automation, or it is not enabled
+            for the domain.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: A previous DNSSEC automation run for this domain is still being
+            processed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /domain/{domain}/add_url_redirect:
+    post:
+      tags:
+        - domain
+      summary: Add URL redirect from https://{base}.{domain}/{path} to
+        {destination_url}.
+      description: Adds a redirect and gives a list of DNS records (all of type A,
+        AAAA, ALIAS, CNAME) that have been deleted to add a URL redirect of
+        specified base, or need to be deleted to add the record.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain for which add URL redirect. Internationalised domain names
+            (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: base
+          in: query
+          required: false
+          schema:
+            type: string
+            default: "@"
+        - name: path
+          in: query
+          required: false
+          schema:
+            type: string
+            default: /
+        - name: destination_url
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: resolve
+          in: query
+          description: If True, delete conflicted DNS records automatically. If False,
+            return a list of DNS records that need to be deleted in order to do
+            so.
+          required: false
+          schema:
+            type: boolean
+            default: false
+        - name: type
+          in: query
+          description: Redirect type - PERMANENT (301) or TEMPORARY (302). Defaults to
+            PERMANENT (301).
+          required: false
+          schema:
+            type: string
+            enum:
+              - PERMANENT (301)
+              - TEMPORARY (302)
+            default: PERMANENT (301)
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/URLRedirect"
+        "400":
+          description: Required parameter invalid or missing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Zone for this domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Resolve is false and record conflicts have been found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DNSRecordConflictError"
+        "500":
+          description: Uncategorized server internal error
+  /domain/{domain}/delete_url_redirect:
+    delete:
+      tags:
+        - domain
+      summary: Delete URL redirect of given name.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain for which add URL redirect. Internationalised domain names
+            (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: name
+          in: query
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "400":
+          description: Required parameter invalid or missing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Zone for this domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412":
+          description: There already exists a operation of the same type for this object
+            which is pending. Wait for it to complete.
+        "500":
+          description: Uncategorized server internal error
+        "502":
+          description: Unexpected response from the registry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /domain/{domain}/trade:
+    post:
+      tags:
+        - domain
+      summary: Change the registrant (owner) of a domain
+      description: This method allows you to request the change of the registrant
+        (owner) of a domain. This is called a domain trade.
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          description: Domain name to trade. Internationalised domain names (IDNs) must be
+            given in punycode (A-label) form, e.g. `xn--kknen-fraa0m.fi`;
+            Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: new_registrant
+          in: query
+          required: true
+          description: New registrant contact ID. Contact must have is_registrant=1
+          schema:
+            type: string
+        - name: use_trustee
+          in: query
+          required: false
+          description: Use the TLD's Trustee Service after the trade. An unpaid Trustee
+            Service will be charged from account balance.
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomainTrade"
+        "202":
+          description: Domain Trade has started and is waiting to be completed or waiting
+            for actions necessary for completion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomainTrade"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain-trade:
+    get:
+      tags:
+        - domain
+      summary: Get past and active domain trade requests
+      description: This method allows you to request the change of the registrant
+        (owner) of a domain. This is called a domain trade.
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+        - $ref: "#/components/parameters/sort"
+        - name: domain
+          in: query
+          description: Filter domain trade requests by domain name. Internationalised
+            domain names (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: Filter domain trade requests by status
+          schema:
+            type: array
+            items:
+              type: string
+              enum:
+                - Pending
+                - Pending at Registry
+                - Waiting for Old Registrant
+                - Waiting for New Registrant
+                - Waiting for Transfer Key
+                - Pending Documents
+                - Completed
+                - Rejected
+          style: form
+          explode: false
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomainTradeList"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain-trade/{id}:
+    get:
+      tags:
+        - domain
+      summary: Get details of a Domain Trade request
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of Domain Trade
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomainTrade"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+    delete:
+      tags:
+        - domain
+      summary: Cancel a domain trade request
+      description: Cancel a pending domain trade request. Not possible if status of
+        domain trade request is one of Pending at Registry, Completed or
+        Rejected.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of Domain Trade
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain-trade/{id}/restart:
+    put:
+      tags:
+        - domain
+      summary: Restart a Domain Trade request
+      description: This starts the process from the beginning, re-sending any email
+        communication.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of Domain Trade
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Operation successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomainTrade"
+        "202":
+          description: Domain Trade has started and is waiting to be completed or waiting
+            for actions necessary for completion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomainTrade"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Domain not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain-transfer:
+    get:
+      tags:
+        - domain
+      summary: List domain transfers
+      description: >
+        This method fetches all domain transfer requests belonging to the
+        currently logged in user.
+
+        Results can be filtered by domain name, status, and type
+        (Inbound/Outbound).
+      operationId: list_domain_transfers
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+        - $ref: "#/components/parameters/sort"
+        - name: domain
+          in: query
+          description: Filter by domain name (partial match). Internationalised domain
+            names (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: Filter by transfer status (comma-separated list)
+          schema:
+            type: string
+            enum:
+              - Pending
+              - Pending Authorization
+              - Pending at Registry
+              - Transfer Rejected
+              - Domain is Locked
+              - On Hold
+              - Incorrect Authorization Code
+              - Domain has a pendingTransfer status
+              - Completed
+        - name: type
+          in: query
+          description: Filter by transfer type
+          schema:
+            type: string
+            enum:
+              - Inbound
+              - Outbound
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                    description: Total number of transfers
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DomainTransfer"
+        "401":
+          description: User not logged in or invalid authorization token
+        "500":
+          description: Uncategorized server internal error
+  /domain-transfer/{id}:
+    get:
+      tags:
+        - domain
+      summary: Get domain transfer details
+      description: >
+        This method retrieves detailed information about a specific domain
+        transfer request.
+
+        The transfer must belong to the currently logged in user.
+      operationId: get_domain_transfer
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Domain transfer ID (e.g., TRN-0000001)
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomainTransfer"
+        "401":
+          description: User not logged in or invalid authorization token
+        "404":
+          description: Domain transfer not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain-transfer/{id}/restart:
+    put:
+      tags:
+        - domain
+      summary: Restart an inbound domain transfer
+      description: >
+        This method restarts an inbound domain transfer that has failed or been
+        rejected.
+
+        Only transfers with status "Transfer Rejected", "Domain is Locked", or
+        "Incorrect Authorization Code" can be restarted.
+
+        The transfer must be of type "Inbound" and belong to the currently
+        logged in user.
+
+
+        **Optional Auth Code**: If the TLD supports auth codes (EPP), you can
+        provide a new `auth_code` in the request body.
+
+        If an auth code is provided but the TLD does not support auth codes, the
+        request will be rejected.
+      operationId: restart_domain_transfer
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Domain transfer ID (e.g., TRN-0000001)
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestartTransferRequest"
+            examples:
+              with_auth_code:
+                summary: Restart with new auth code
+                value:
+                  auth_code: ABC123XYZ
+              without_auth_code:
+                summary: Restart without auth code
+                value: {}
+      responses:
+        "200":
+          description: Transfer restart initiated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    description: Status message about the restart
+                  transfer:
+                    $ref: "#/components/schemas/DomainTransfer"
+        "400":
+          description: Bad request - transfer cannot be restarted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token
+        "404":
+          description: Domain transfer not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /domain/batch:
+    post:
+      tags:
+        - domain
+      summary: Execute batch operations on multiple domains
+      description: >
+        This method allows you to perform batch operations on multiple domain
+        names simultaneously. 
+
+        The operations are queued for background processing and results will be
+        emailed to your account email address.
+
+
+        Supported operations:
+
+        - **toggle_features**: Toggle auto_renew, privacy, or transfer_lock
+        settings
+
+        - **change_nameservers**: Update nameservers for domains
+
+        - **change_contacts**: Update admin, tech, and/or billing contacts
+
+        - **set_dnssec**: Configure DNSSEC keys for domains
+      operationId: domain_batch_operations
+      parameters:
+        - $ref: "#/components/parameters/XCustomerUUID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DomainBatchRequest"
+            examples:
+              toggle_auto_renew:
+                summary: Toggle auto renew for multiple domains
+                value:
+                  domains:
+                    - example1.com
+                    - example2.net
+                    - example3.org
+                  operation: toggle_features
+                  parameters:
+                    auto_renew: true
+              change_nameservers:
+                summary: Change nameservers for multiple domains
+                value:
+                  domains:
+                    - example1.com
+                    - example2.net
+                  operation: change_nameservers
+                  parameters:
+                    nameservers:
+                      - ns1.example.com
+                      - ns2.example.com
+              change_contacts:
+                summary: Update contacts for multiple domains
+                value:
+                  domains:
+                    - example1.com
+                    - example2.net
+                  operation: change_contacts
+                  parameters:
+                    admin: admin_contact_id
+                    tech: tech_contact_id
+                    billing: billing_contact_id
+              set_dnssec:
+                summary: Configure DNSSEC for multiple domains
+                value:
+                  domains:
+                    - example1.com
+                  operation: set_dnssec
+                  parameters:
+                    dnskey1:
+                      flags: 256
+                      protocol: 3
+                      alg: 13
+                      pubKey: mdsswUyr3DPW132mOi8V9xESWE8jTo0dxCjjnopKl+GqJxpVXckHAeF+KkxLbxILfDLUT0rAK9iUzy1L53eKGQ==
+      responses:
+        "202":
+          description: Batch operation has been queued for processing. Results will be
+            emailed to your account email address.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomainBatchResponse"
+              example:
+                status: 202
+                detail: Batch operation queued successfully
+                batch_id: batch_20241201_abc123
+                domains_count: 3
+                operation: toggle_features
+                estimated_completion: 2024-12-01T15:30:00Z
+        "400":
+          description: Invalid request parameters or operation not supported
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                invalid_operation:
+                  summary: Unsupported operation
+                  value:
+                    status: 400
+                    detail: Operation 'invalid_op' is not supported
+                empty_domains:
+                  summary: No domains provided
+                  value:
+                    status: 400
+                    detail: At least one domain must be specified
+                invalid_domain:
+                  summary: Invalid domain format
+                  value:
+                    status: 400
+                    detail: "Invalid domain format: 'invalid-domain'"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "500":
+          description: Uncategorized server internal error
+  /tld:
+    get:
+      tags:
+        - tld
+      summary: Get TLD list or TLD price list
+      description: >
+        This method returns the list of TLDs provided by NordName. Depending on
+        type, will either return a simple array of available TLDs, or a price
+        list.
+
+
+        When `type` is "TLDPriceList", prices will be calculated with VAT based
+        on:
+
+        - The authenticated user's customer VAT rate (if logged in)
+
+        - The `X-Billing-Country` header value (if not logged in)
+      parameters:
+        - $ref: "#/components/parameters/XCurrency"
+        - name: type
+          in: query
+          schema:
+            type: string
+            default: TLDList
+            enum:
+              - TLDList
+              - TLDPriceList
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+        - name: search
+          in: query
+          description: Search keyword
+          schema:
+            type: string
+        - name: supports_dropcatching
+          in: query
+          description: Set to return only TLDs that support dropcatching
+          schema:
+            type: boolean
+        - name: X-Billing-Country
+          in: header
+          required: false
+          description: >
+            Billing country name for guest users. Used to calculate
+            VAT-inclusive prices when `type` is "TLDPriceList".
+
+            Required if user is not logged in and `type` is "TLDPriceList".
+
+            If not provided for guest users, prices will be returned without
+            VAT.
+          schema:
+            type: string
+          example: FI
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/TLDList"
+                  - $ref: "#/components/schemas/TLDPriceList"
+        "500":
+          description: Uncategorized server internal error
+  /tld/{tld}:
+    get:
+      tags:
+        - tld
+      summary: Get TLD Information
+      description: >
+        This method returns information about a Top Level Domain sold by
+        NordName.
+
+
+        When prices are included in the response, they will be calculated with
+        VAT based on:
+
+        - The authenticated user's customer VAT rate (if logged in)
+
+        - The `X-Billing-Country` header value (if not logged in)
+      parameters:
+        - $ref: "#/components/parameters/XCurrency"
+        - name: tld
+          in: path
+          description: TLD to check (without dot)
+          required: true
+          schema:
+            type: string
+        - name: X-Billing-Country
+          in: header
+          required: false
+          description: >
+            Billing country name for guest users. Used to calculate
+            VAT-inclusive prices when prices are included in the response.
+
+            Required if user is not logged in and prices are requested.
+
+            If not provided for guest users, prices will be returned without
+            VAT.
+          schema:
+            type: string
+          example: FI
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TLDObject"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Top Level Domain not found
+        "500":
+          description: Uncategorized server internal error
+  /promos:
+    get:
+      tags:
+        - promos
+      summary: Get current promotions
+      description: This method returns the current active promotions for the listed
+        product type.
+      parameters:
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum:
+              - DOMAIN
+              - HOSTING
+        - name: X-Billing-Country
+          in: header
+          required: false
+          description: >
+            Billing country name for guest users. Used to calculate
+            VAT-inclusive prices. Required if user is not logged in.
+          schema:
+            type: string
+          example: FI
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/DomainPromotions"
+                  - $ref: "#/components/schemas/HostingPromotions"
+        "500":
+          description: Uncategorized server internal error
+  /contact:
+    get:
+      tags:
+        - contact
+      summary: List domain contacts
+      description: This method lists domain contacts associated with your account
+      operationId: list_contacts
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+        - $ref: "#/components/parameters/sort"
+        - name: search
+          in: query
+          description: Search contacts by first_name, last_name and company
+          schema:
+            type: string
+        - name: is_registrant
+          in: query
+          description: Filter contacts by is_registrant
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Success! Contact data has been returned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContactList"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "500":
+          description: Uncategorized server internal error
+    post:
+      summary: Create a new domain contact object
+      tags:
+        - contact
+      description: This method creates a new domain contact object.
+      operationId: create_contact
+      parameters:
+        - name: validate_for_tld
+          description: Set to dry-run – contact will not be created but data will be
+            validated against TLD requirements.
+          in: query
+          required: false
+          schema:
+            type: string
+            default: null
+          example: fi
+        - name: validate_for_type
+          description: Set to dry-run – contact will not be created but data will be
+            validated against TLD requirements.
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - registrant
+              - admin
+              - tech
+              - billing
+            default: null
+        - name: use_trustee
+          description: With the dry-run, validate a registrant as used with the TLD's
+            Trustee Service (no registrant country check).
+          in: query
+          required: false
+          schema:
+            type: boolean
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Contact"
+      responses:
+        "200":
+          description: Success! Contact was created successfully!
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  contact:
+                    description: The contact ID.
+                    type: string
+              example:
+                contact: a02ynd0289
+        "400":
+          description: Required parameter invalid or missing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "412":
+          description: There already exists a operation of the same type for this object
+            which is pending. Wait for it to complete.
+        "500":
+          description: Uncategorized server internal error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /contact/{id}:
+    delete:
+      summary: Delete domain contact
+      tags:
+        - contact
+      description: With this method you may delete a contact object. Contacts may only
+        be deleted if they are not linked to any domains.
+      operationId: delete
+      parameters:
+        - description: The name of the contact that shall be deleted.
+          in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Success! Contact was deleted!
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "400":
+          description: Required parameter invalid or missing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Contact not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    get:
+      summary: Get contact information
+      tags:
+        - contact
+      description: With this method you may get the details of a contact object.
+      operationId: get
+      parameters:
+        - description: The ID of the contact that shall be retrieved.
+          in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Success! Contact data has been returned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Contact"
+        "400":
+          description: Required parameter invalid or missing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Contact not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    post:
+      tags:
+        - contact
+      summary: Update contact details
+      description: "With this method you may update the contact details of a domain
+        contact object. The following fields may not be changed: first_name,
+        last_name, company, id_number, register_number, birthdate. Should you
+        wish to edit these fields, create a new contact and request a Domain
+        Trade (owner change) and change that object onto corresponding domains.
+        <br/>This operation may lead to emails being sent to the old and new
+        holders as per ICANN policy."
+      operationId: update
+      parameters:
+        - description: The ID of the contact that shall be updated.
+          in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Contact"
+      responses:
+        "200":
+          description: Success! Contact was updated!
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "400":
+          description: Required parameter invalid or missing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Contact not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /contact/{id}/validate:
+    get:
+      summary: Validate contact for TLD and contact type
+      tags:
+        - contact
+      description: Validate an existing contact against a TLD and contact type
+      operationId: validate_contact
+      parameters:
+        - description: The ID of the contact that shall be retrieved.
+          in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - name: validate_for_tld
+          description: Set to validate specified contact against TLD
+          in: query
+          required: true
+          schema:
+            type: string
+            default: null
+          example: fi
+        - name: validate_for_type
+          description: Set to validate specified contact against contact type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum:
+              - registrant
+              - admin
+              - tech
+              - billing
+            default: null
+        - name: use_trustee
+          description: Validate a registrant as used with the TLD's Trustee Service (no
+            registrant country check).
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Success! Validation succeeded!
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "400":
+          description: Contact validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: User not logged in or invalid authorization token.
+        "404":
+          description: Contact not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /dropcatch-order:
+    post:
+      tags:
+        - domain
+      summary: Create a new dropcatch order
+      description: >
+        Create a new dropcatch order for a domain that is about to expire.
+
+        Before creating the order, the system validates that:
+
+        - The Top Level Domain (TLD) supports dropcatching
+
+        - The domain is currently registered (not available)
+
+        - The registrant contact exists, belongs to the customer and contains
+        any TLD-specific fields
+
+
+        If the TLD does not have dropcatch configuration set, the request will
+        be rejected.
+      operationId: create_dropcatch_order
+      parameters:
+        - $ref: "#/components/parameters/XCustomerUUID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DropcatchOrderRequest"
+            examples:
+              basic:
+                summary: Basic dropcatch order
+                value:
+                  domain: example.fi
+                  registrant: contact-123
+              with_contacts:
+                summary: Dropcatch order with all contacts
+                value:
+                  domain: example.fi
+                  registrant: contact-123
+                  admin: contact-456
+                  tech: contact-789
+                  billing: contact-012
+      responses:
+        "201":
+          description: Dropcatch order created successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DropcatchOrder"
+        "400":
+          description: Bad request - invalid parameters or TLD does not support dropcatching
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                tld_not_supported:
+                  summary: TLD does not support dropcatching
+                  value:
+                    status: 400
+                    detail: Top Level Domain 'com' does not support dropcatching at this time
+                domain_not_registered:
+                  summary: Domain is not registered
+                  value:
+                    status: 400
+                    detail: Domain example.com is not registered. Dropcatch orders can only be
+                      created for already registered domains.
+        "401":
+          description: User not logged in or invalid authorization token
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    get:
+      tags:
+        - domain
+      summary: List dropcatch orders
+      description: |
+        List all dropcatch orders for the authenticated user's customer.
+        Results can be filtered by domain name, status, and TLD.
+        Supports pagination and sorting.
+      operationId: list_dropcatch_orders
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+        - $ref: "#/components/parameters/sort"
+        - name: domain
+          in: query
+          description: Filter by domain name (partial match). Internationalised domain
+            names (IDNs) must be given in punycode (A-label) form, e.g.
+            `xn--kknen-fraa0m.fi`; Unicode names are rejected with `400`.
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: Filter by status (comma-separated list)
+          schema:
+            type: string
+            enum:
+              - Pending refresh
+              - Waiting for expiry
+              - Waiting for deletion
+              - Waiting for release
+              - Processing
+              - Succeeded
+              - Completed
+              - Failed
+              - Cancelled
+              - Lost
+        - name: tld
+          in: query
+          description: Filter by Top Level Domain
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DropcatchOrderList"
+        "401":
+          description: User not logged in or invalid authorization token
+        "500":
+          description: Uncategorized server internal error
+  /dropcatch-order/{id}:
+    get:
+      tags:
+        - domain
+      summary: Get dropcatch order details
+      description: |
+        Get detailed information about a specific dropcatch order.
+        The order must belong to the currently logged in user's customer.
+      operationId: get_dropcatch_order
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Dropcatch order ID (e.g., DROPCATCH-fi-000001)
+          schema:
+            type: string
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DropcatchOrder"
+        "401":
+          description: User not logged in or invalid authorization token
+        "404":
+          description: Dropcatch order not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Uncategorized server internal error
+  /droplist:
+    get:
+      tags:
+        - domain
+      summary: Query droplist data
+      description: >
+        Query expired domain names that are about to be dropped.
+
+        This endpoint provides access to expiring domain names that have been
+        ingested from registry droplists.
+
+
+        Results can be filtered by domain name, TLD, domain length, and drop
+        date range.
+
+        Supports pagination and sorting.
+      operationId: get_droplist
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+        - name: sort
+          in: query
+          description: Sort results by field and direction (e.g., "drop_date,asc" or
+            "domain_name,desc")
+          required: false
+          schema:
+            type: string
+            enum:
+              - domain_name,asc
+              - domain_name,desc
+              - tld,asc
+              - tld,desc
+              - registered_at,asc
+              - registered_at,desc
+              - expires_at,asc
+              - expires_at,desc
+              - drop_date,asc
+              - drop_date,desc
+              - domain_length,asc
+              - domain_length,desc
+          example: drop_date,asc
+        - name: domain_name
+          in: query
+          description: Filter by domain name (partial match, case-insensitive)
+          required: false
+          schema:
+            type: string
+          example: example
+        - name: tld
+          in: query
+          description: Filter by Top Level Domain (exact match)
+          required: false
+          schema:
+            type: string
+          example: fi
+        - name: min_length
+          in: query
+          description: Minimum domain name length (characters)
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+          example: 5
+        - name: max_length
+          in: query
+          description: Maximum domain name length (characters)
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+          example: 20
+        - name: drop_date_from
+          in: query
+          description: Filter by drop date from (ISO 8601 format)
+          required: false
+          schema:
+            type: string
+            format: date-time
+          example: 2024-01-01T00:00:00Z
+        - name: drop_date_to
+          in: query
+          description: Filter by drop date to (ISO 8601 format)
+          required: false
+          schema:
+            type: string
+            format: date-time
+          example: 2024-12-31T23:59:59Z
+        - $ref: "#/components/parameters/XCustomerUUID"
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DroplistResponse"
+        "401":
+          description: User not logged in or invalid authorization token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      tags:
+        - domain
+      summary: Cancel a dropcatch order
+      description: >
+        Cancel a dropcatch order. Only orders with status other than Processing,
+        Succeeded, Completed, Failed, Cancelled, or Lost can be cancelled.
+
+        The order will be updated to status "Cancelled".
+      operationId: cancel_dropcatch_order
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Dropcatch order ID (e.g., DROPCATCH-fi-000001)
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Dropcatch order cancelled successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DropcatchOrder"
+        "400":
+          description: Bad request - order cannot be cancelled in its current status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                cannot_cancel:
+                  summary: Order cannot be cancelled
+                  value:
+                    status: 400
+                    detail: Cannot cancel dropcatch order with status 'Processing'
+        "401":
+          description: User not logged in or invalid authorization token
+        "404":
+          description: Dropcatch order not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: Authorization
+  parameters:
+    page:
+      name: page
+      in: query
+      required: false
+      description: Page number to retrieve
+      schema:
+        type: integer
+        default: 1
+    size:
+      name: size
+      in: query
+      required: false
+      description: Number of records per page
+      schema:
+        type: integer
+        default: 50
+        minimum: 1
+        maximum: 500
+    sort:
+      name: sort
+      in: query
+      required: false
+      description: Sort results by a specific field (e.g. 'name, asc')
+      schema:
+        type: string
+    XCurrency:
+      name: X-Currency
+      in: header
+      required: false
+      description: >
+        Currency (ISO 4217) to show prices in, e.g. `SEK` or `PLN`. It applies
+        only when it is one of the
+
+        currencies the customer may choose (`GET /finances/currencies`);
+        otherwise it is ignored and prices
+
+        come in the default currency for the billing country. Customers priced
+        from a price list of their own
+
+        always get it. For the shopping cart, the requested currency becomes the
+        currency of a draft order.
+      schema:
+        type: string
+        examples:
+          - SEK
+    XCustomerUUID:
+      name: X-Customer-UUID
+      in: header
+      required: false
+      description: >
+        UUID of the customer to access. Required when the user has privileges to
+        more than one customer.
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    DomainOperationPrices:
+      type: object
+      properties:
+        currency:
+          type: string
+          description: Currency of the prices (ISO 4217)
+        register:
+          price:
+            $ref: "#/components/schemas/PriceDetail"
+          standard_price:
+            $ref: "#/components/schemas/PriceDetail"
+        renew:
+          price:
+            $ref: "#/components/schemas/PriceDetail"
+          standard_price:
+            $ref: "#/components/schemas/PriceDetail"
+        transfer:
+          price:
+            $ref: "#/components/schemas/PriceDetail"
+          standard_price:
+            $ref: "#/components/schemas/PriceDetail"
+    DomainAvailability:
+      type: object
+      required:
+        - domain
+      properties:
+        domain:
+          type: string
+          examples:
+            - example.com
+        tld:
+          type: string
+          examples:
+            - com
+        avail:
+          type:
+            - boolean
+            - "null"
+          examples:
+            - true
+        is_premium:
+          type:
+            - boolean
+            - "null"
+          examples:
+            - true
+        prices:
+          description: Cost to register or transfer the domain, depending on its
+            availability. Excluding taxes (VAT).
+          type:
+            - object
+            - "null"
+          allOf:
+            - $ref: "#/components/schemas/DomainOperationPrices"
+        error_message:
+          type:
+            - string
+            - "null"
+          examples:
+            - Invalid domain or hostname
+    DomainList:
+      type: object
+      properties:
+        total:
+          type: number
+          examples:
+            - 10
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Domain"
+    Domain:
+      type: object
+      required:
+        - domain
+        - registered_at
+        - expires_at
+        - is_premium
+        - registrant
+        - status
+        - settings
+        - domain_unicode
+        - is_idn
+      properties:
+        domain:
+          type: string
+          description: The domain name in punycode (A-label) form. Use this form to refer
+            to the domain in API calls.
+          examples:
+            - exampledomain.eu
+        domain_unicode:
+          type: string
+          description: The domain name in Unicode form, for display. The same as `domain`
+            unless the domain is an IDN.
+          examples:
+            - exampledomain.eu
+        is_idn:
+          type: boolean
+          description: Whether the domain is an internationalised domain name (has a
+            punycode label).
+          examples:
+            - false
+        tld:
+          type: string
+          examples:
+            - eu
+        nameservers:
+          type: array
+          items:
+            type: string
+            examples:
+              - ns1.example.eu
+        registered_at:
+          type: string
+          examples:
+            - 2024-08-20
+          format: date-time
+        expires_at:
+          type: string
+          examples:
+            - 2026-08-20
+          format: date-time
+        is_premium:
+          type: boolean
+          description: Is it a premium domain with non-standard pricing?
+        registrant:
+          type: string
+          examples:
+            - abcde12345
+        admin:
+          types:
+            - string
+            - null
+          examples:
+            - a123456789
+        tech:
+          types:
+            - string
+            - null
+          examples:
+            - t123456789
+        billing:
+          types:
+            - string
+            - null
+          examples:
+            - b123456789
+        status:
+          type: string
+          examples:
+            - Active
+        settings:
+          type: object
+          required:
+            - transfer_lock
+            - privacy
+            - auto_renew
+            - enable_dnssec_automation
+          properties:
+            transferlock:
+              type: boolean
+              examples:
+                - true
+            transferlock_until:
+              type: string
+              format: date-time
+            privacy:
+              type: boolean
+              examples:
+                - false
+            auto_renew:
+              type: boolean
+              examples:
+                - true
+            enable_dnssec_automation:
+              type: boolean
+              description: Whether automated DNSSEC bootstrapping (RFC 9615) and delegation
+                trust maintenance (RFC 7344) is enabled for this domain.
+              examples:
+                - true
+        dnskey_records:
+          type: array
+          items:
+            $ref: "#/components/schemas/DomainDNSKey"
+        dnssec_automation:
+          $ref: "#/components/schemas/DnssecAutomationStatus"
+        verification:
+          type: object
+          properties:
+            email:
+              type:
+                - object
+                - "null"
+              description: Status of the registrant email verification. If no verification is
+                required the value is null.
+              properties:
+                verified:
+                  type: boolean
+                  examples:
+                    - true
+                email:
+                  type: string
+                  examples:
+                    - exampleemail@domain.eu
+                deadline:
+                  type: string
+                  examples:
+                    - 2024-10-20
+                  format: date
+        epp_status:
+          type: object
+          properties:
+            clientHold:
+              type: object
+              properties:
+                status:
+                  type: boolean
+                  examples:
+                    - true
+                reason:
+                  type:
+                    - string
+                    - "null"
+                  examples:
+                    - WHOIS Accuracy
+        addon_services:
+          $ref: "#/components/schemas/DomainAddonServiceInfo"
+        documents:
+          type: array
+          description: Domain document collections related to this domain.
+          items:
+            $ref: "#/components/schemas/DomainDocumentSummary"
+        operations:
+          type: array
+          description: Pending or processing domain operations for this domain.
+          items:
+            $ref: "#/components/schemas/DomainOperationSummary"
+    DomainDocumentSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          examples:
+            - DDC-000001
+        action:
+          type: string
+          enum:
+            - registration
+            - transfer
+            - trade
+            - data_verification
+        status:
+          type: string
+          enum:
+            - Pending
+            - Active
+            - Expired
+            - Revoked
+            - Pending Manual Control
+        email:
+          type: string
+          examples:
+            - registrant@example.com
+        sent_at:
+          type: string
+          format: date-time
+    DomainOperationSummary:
+      type: object
+      required:
+        - id
+        - type
+        - status
+      properties:
+        id:
+          type: string
+          examples:
+            - 7a1b2c3d4e
+        type:
+          type: string
+          enum:
+            - register_domain
+            - renew_domain
+            - change_contacts
+            - change_nameservers
+            - set_dnssec
+            - enable_transfer_lock
+            - disable_transfer_lock
+            - get_auth_code
+            - transfer_domain
+            - trade_domain
+            - update_contact
+          examples:
+            - change_nameservers
+        status:
+          type: string
+          enum:
+            - Pending
+            - Processing
+          examples:
+            - Pending
+        created_at:
+          type: string
+          format: date-time
+          examples:
+            - 2026-09-25T10:00:00Z
+        error_message:
+          type:
+            - string
+            - "null"
+          examples:
+            - Invalid authorization code
+    DomainTradeList:
+      type: object
+      properties:
+        total:
+          type: number
+          examples:
+            - 10
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/DomainTrade"
+    DomainTrade:
+      type: object
+      required:
+        - id
+        - domain
+        - status
+        - start_date
+      properties:
+        id:
+          type: string
+          description: ID/Name of Domain Trade process
+        domain:
+          type: string
+          description: Domain name undergoing Domain Trade process
+        status:
+          type: string
+          enum:
+            - Pending
+            - Pending at Registry
+            - Waiting for Old Registrant
+            - Waiting for New Registrant
+            - Waiting for Transfer Key
+            - Pending Documents
+            - Completed
+            - Rejected
+        start_date:
+          type: string
+          description: Start time of Domain Trade
+          format: date-time
+        action_date:
+          type: string
+          description: Deadline after which process will be cancelled if required actions
+            are not completed.
+          format: date-time
+        old_registrant:
+          type: string
+          description: ID of old registrant contact. If ID is not available, contact no
+            longer exists in system.
+        new_registrant:
+          type: string
+          description: ID of new registrant contact. If ID is not available, contact no
+            longer exists in system.
+    RestartTransferRequest:
+      type: object
+      description: Request body for restarting a domain transfer
+      properties:
+        auth_code:
+          type: string
+          nullable: true
+          description: >
+            Optional authorization code (EPP code) for the transfer.
+
+            Only allowed if the TLD supports auth codes (supports_epp = true).
+
+            If provided for a TLD that doesn't support auth codes, the request
+            will be rejected.
+          example: ABC123XYZ
+      additionalProperties: false
+    DomainTransfer:
+      type: object
+      required:
+        - id
+        - domain
+        - tld
+        - type
+        - status
+      properties:
+        id:
+          type: string
+          description: ID/Name of Domain Transfer process
+          examples:
+            - TRN-0000001
+        domain:
+          type: string
+          description: Domain name undergoing transfer process
+          examples:
+            - example.com
+        tld:
+          type: string
+          description: Top-level domain of the domain name being transferred
+          examples:
+            - com
+        type:
+          type: string
+          description: Type of transfer
+          enum:
+            - Inbound
+            - Outbound
+        status:
+          type: string
+          description: Current status of the transfer
+          enum:
+            - Pending
+            - Pending Authorization
+            - Pending at Registry
+            - Transfer Rejected
+            - Domain is Locked
+            - On Hold
+            - Incorrect Authorization Code
+            - Domain has a pendingTransfer status
+            - Completed
+        start_date:
+          type: string
+          description: Start time of Domain Transfer
+          format: date-time
+          examples:
+            - 2024-01-15T10:30:00Z
+        action_date:
+          type: string
+          description: Deadline after which process will be cancelled if required actions
+            are not completed
+          format: date-time
+          examples:
+            - 2024-01-22T10:30:00Z
+        contact_email:
+          type: string
+          description: Contact email for the transfer
+          examples:
+            - admin@example.com
+        registrant:
+          type: string
+          description: ID of registrant contact
+          examples:
+            - contact-123
+        admin:
+          type: string
+          description: ID of administrative contact
+          examples:
+            - contact-456
+        tech:
+          type: string
+          description: ID of technical contact
+          examples:
+            - contact-789
+        billing:
+          type: string
+          description: ID of billing contact
+          examples:
+            - contact-012
+        clear_dnssec:
+          type: boolean
+          description: Whether DNSSEC is removed at the registry once the transfer completes
+          examples:
+            - true
+    DomainAddonServiceInfo:
+      type: object
+      description: url_redirects and biolink_services are only returned when querying
+        a single domain.
+      properties:
+        registrar_lock:
+          $ref: "#/components/schemas/AddonServiceStatus"
+        registry_lock:
+          $ref: "#/components/schemas/AddonServiceStatus"
+        trustee_service:
+          $ref: "#/components/schemas/AddonServiceStatus"
+        url_redirects:
+          type: array
+          items:
+            $ref: "#/components/schemas/URLRedirect"
+        biolink_services:
+          type: array
+          items:
+            type: string
+            examples:
+              - I promise this is the last thing I don't know here.
+    URLRedirect:
+      type: object
+      description: Describes a single URL redirect from {base}.{domain}/{path} to
+        {destination_url}
+      properties:
+        name:
+          type: string
+          description: Unique ID for this redirect
+          examples:
+            - ab123dsfd
+        base:
+          type: string
+          description: DNS base for the redirect (@ indicates root domain)
+          examples:
+            - "@"
+        path:
+          type: string
+          description: Origin path to redirect
+          examples:
+            - /
+        destination_url:
+          type: string
+          description: Destination URL
+          examples:
+            - https://nordname.com
+        type:
+          type: string
+          description: Redirect type - PERMANENT (301) or TEMPORARY (302)
+          enum:
+            - PERMANENT (301)
+            - TEMPORARY (302)
+          examples:
+            - PERMANENT (301)
+    Error:
+      type: object
+      required:
+        - detail
+        - status
+      properties:
+        status:
+          type: integer
+          examples:
+            - 400
+        detail:
+          type: string
+          examples:
+            - Reason of failure
+        error_code:
+          type: string
+          description: >
+            Stable machine-readable code when the failure is a customer-access
+            or validation error.
+
+            `no_customer` means the client should redirect to customer
+            registration.
+          enum:
+            - no_customer
+            - customer_selection_required
+            - customer_forbidden
+            - invalid_customer_uuid
+            - customer_role_forbidden
+            - invalid_delivery_method
+            - finvoice_address_required
+            - peppol_address_required
+            - unknown_subscription
+            - invalid_invoices_email
+    Success:
+      type: object
+      required:
+        - status
+        - detail
+      properties:
+        status:
+          type: integer
+          examples:
+            - 200
+        detail:
+          type: string
+          examples:
+            - Success
+    RetrieveAuthCodeSuccess:
+      type: object
+      required:
+        - status
+        - detail
+      properties:
+        status:
+          type: integer
+          examples:
+            - 200
+        detail:
+          type: string
+          examples:
+            - Success
+        auth_code:
+          types:
+            - string
+            - null
+          examples:
+            - 1$26kd3S3kjf
+    DNSRecordConflictError:
+      type: object
+      required:
+        - status
+        - detail
+      properties:
+        status:
+          type: integer
+          examples:
+            - 409
+        detail:
+          type: array
+          description: Conflicting DNS records
+          items:
+            $ref: "#/components/schemas/DNSRecord"
+    DomainPromotions:
+      type: array
+      items:
+        $ref: "#/components/schemas/DomainPromotion"
+    HostingPromotions:
+      type: array
+      items:
+        $ref: "#/components/schemas/HostingPromotion"
+    DomainPromotion:
+      type: object
+      properties:
+        tld:
+          type: string
+          description: Top level domain under promotion
+        valid_from:
+          type: string
+          format: date
+          description: Start date of promotion.
+          examples:
+            - 2024-08-20
+        valid_to:
+          type: string
+          format: date
+          description: End date of promotion.
+          examples:
+            - 2024-08-20
+        types:
+          type: array
+          description: Order types that the promotion applies to
+          items:
+            type: string
+            enum:
+              - REGISTRATION
+              - TRANSFER
+              - RENEWAL
+        min_qty:
+          type: number
+          description: Minimum quantity for promotion to apply (number of years to
+            register or renew for). Not applicable to transfers.
+          examples:
+            - 1
+        max_qty:
+          type: number
+          description: Maximum quantity for promotion to apply (number of years to
+            register or renew for). Not applicable to transfers.
+          examples:
+            - 2
+        price:
+          $ref: "#/components/schemas/PriceDetail"
+    HostingPromotion:
+      type: object
+      properties:
+        tld:
+          type: string
+          description: Web hosting package under promotion
+        valid_from:
+          type: string
+          format: date
+          description: Start date of promotion.
+          examples:
+            - 2024-08-20
+        valid_to:
+          type: string
+          format: date
+          description: End date of promotion.
+          examples:
+            - 2024-08-20
+        types:
+          type: array
+          description: Order types that the promotion applies to
+          items:
+            type: string
+            enum:
+              - NEW
+              - RENEWAL
+        min_qty:
+          type: number
+          description: Minimum quantity for promotion to apply (number of months).
+          examples:
+            - 1
+        max_qty:
+          type: number
+          description: Maximum quantity for promotion to apply (number of months).
+          examples:
+            - 2
+        price:
+          $ref: "#/components/schemas/PriceDetail"
+    TLDList:
+      type: array
+      items:
+        type: string
+        examples:
+          - com
+    TLDPriceList:
+      type: object
+      properties:
+        total:
+          type: number
+          examples:
+            - 10
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/TLDPrice"
+    TLDPrice:
+      type: object
+      properties:
+        tld:
+          type: string
+          description: Name of Top Level Domain
+        prices:
+          type: object
+          properties:
+            registration:
+              $ref: "#/components/schemas/Price"
+            renewal:
+              $ref: "#/components/schemas/Price"
+            transfer:
+              $ref: "#/components/schemas/Price"
+            redemption:
+              $ref: "#/components/schemas/Price"
+            trade:
+              $ref: "#/components/schemas/Price"
+            registrar_lock:
+              nullable: true
+              description: Yearly price; null when the TLD does not offer the service.
+              $ref: "#/components/schemas/Price"
+            registry_lock:
+              nullable: true
+              description: Yearly price; null when the TLD does not offer the service.
+              $ref: "#/components/schemas/Price"
+            trustee_service:
+              nullable: true
+              $ref: "#/components/schemas/Price"
+    ExistingDomainPrice:
+      type: object
+      description: Prices for operations on a domain name
+      properties:
+        renewal:
+          $ref: "#/components/schemas/Price"
+        transfer:
+          $ref: "#/components/schemas/Price"
+        redemption:
+          $ref: "#/components/schemas/Price"
+        trade:
+          $ref: "#/components/schemas/Price"
+    Price:
+      type: object
+      description: Object describing a price.
+      properties:
+        price:
+          description: Current effective price
+          $ref: "#/components/schemas/PriceDetail"
+        standard_price:
+          description: If current price is a promotion price, standard_price contains the
+            normal price. If standard_price is null, there is no promotion.
+          $ref: "#/components/schemas/PriceDetail"
+        currency:
+          type: string
+          description: Currency of the price (ISO 4217)
+    PriceDetail:
+      type: object
+      description: Details of a price
+      properties:
+        net_price:
+          type: number
+          description: Price excluding any applicable VAT.
+        gross_price:
+          type: number
+          description: Price including any applicable VAT.
+    TLDObject:
+      type: object
+      properties:
+        tld:
+          type: string
+          examples:
+            - com
+        accreditation_type:
+          type: string
+          description: Type of NordName's accreditation for offering this Top Level Domain.
+          enum:
+            - Directly Accredited
+            - Partner Accredited
+            - Directly from Registry
+        data_processors:
+          type: array
+          description: >
+            Data processors associated with this TLD. Registrant data is
+            transmitted to these parties.
+          items:
+            $ref: "#/components/schemas/TLDDataProcessor"
+        features:
+          type: object
+          properties:
+            supports_dnssec:
+              type: boolean
+              examples:
+                - true
+            supports_dnssec_automation:
+              type: boolean
+              examples:
+                - true
+            supports_epp:
+              type: boolean
+              examples:
+                - false
+            supports_idn:
+              type: boolean
+              examples:
+                - true
+            supports_lock:
+              type: boolean
+              examples:
+                - true
+            supports_privacy:
+              type: boolean
+              examples:
+                - true
+            supports_deletion:
+              type: boolean
+              examples:
+                - true
+            addon_services:
+              type: object
+              properties:
+                registrar_lock:
+                  $ref: "#/components/schemas/TLDAddonServiceFeature"
+                registry_lock:
+                  $ref: "#/components/schemas/TLDAddonServiceFeature"
+                trustee_service:
+                  $ref: "#/components/schemas/TLDAddonServiceFeature"
+        legal:
+          type: object
+          properties:
+            privacy_policy:
+              type: string
+              nullable: true
+              description: URL of the Privacy Policy from terms_and_policies. Kept for
+                backwards compatibility.
+              examples:
+                - https://nordname.com/privacy.pdf
+            tld_agreement:
+              type: string
+              nullable: true
+              description: URL of the first Agreement from terms_and_policies. Kept for
+                backwards compatibility.
+              examples:
+                - https://nordname.com/agreements/com/agreement.pdf
+            terms_and_policies:
+              type: array
+              description: All agreements and policies of the TLD.
+              items:
+                $ref: "#/components/schemas/TLDTerm"
+            registry:
+              type: string
+              examples:
+                - Verisign
+            terms:
+              type: string
+              examples:
+                - https://nordname.com/gtld_agreement.pdf
+            admin_countries:
+              type: array
+              items:
+                type: string
+                examples:
+                  - FI
+            billing_countries:
+              type: array
+              items:
+                type: string
+                examples:
+                  - SE
+            tech_countries:
+              type: array
+              items:
+                type: string
+                examples:
+                  - NO
+            registrant_countries:
+              type: array
+              items:
+                type: string
+                examples:
+                  - FI
+        prices:
+          type: object
+          properties:
+            registration:
+              price:
+                type: number
+                description: Currently active net price.
+              standard_price:
+                type: number
+                description: If current price is a promotion price, standard_price contains the
+                  normal price. If standard_price is null, there is no
+                  promotion.
+            renewal:
+              price:
+                type: number
+                description: Currently active netprice.
+              standard_price:
+                type: number
+                description: If current price is a promotion price, standard_price contains the
+                  normal net price. If standard_price is null, there is no
+                  promotion.
+            transfer:
+              price:
+                type: number
+                description: Currently active net price.
+              standard_price:
+                type: number
+                description: If current price is a promotion price, standard_price contains the
+                  normal net price. If standard_price is null, there is no
+                  promotion.
+            redemption:
+              price:
+                type: number
+                description: Currently active net price.
+              standard_price:
+                type: number
+                description: If current price is a promotion price, standard_price contains the
+                  normal price. If standard_price is null, there is no
+                  promotion.
+            trade:
+              price:
+                type: number
+                description: Currently active net price.
+              standard_price:
+                type: number
+                description: If current price is a promotion price, standard_price contains the
+                  normal net price. If standard_price is null, there is no
+                  promotion.
+            registrar_lock:
+              type: object
+              nullable: true
+              description: Yearly net price of the addon service; null when the TLD does not
+                offer it.
+              properties:
+                price:
+                  type: number
+                standard_price:
+                  type: number
+            registry_lock:
+              type: object
+              nullable: true
+              description: Yearly net price of the addon service; null when the TLD does not
+                offer it.
+              properties:
+                price:
+                  type: number
+                standard_price:
+                  type: number
+            trustee_service:
+              type: object
+              nullable: true
+              description: Yearly net price of the addon service; null when the TLD does not
+                offer it.
+              properties:
+                price:
+                  type: number
+                standard_price:
+                  type: number
+        privacy:
+          type: object
+          properties:
+            gdpr_compliance:
+              type: string
+              enum:
+                - Unknown
+                - Non-compliant
+                - Compliant, EU
+                - Compliant, non-EU
+        descriptions:
+          type: object
+          properties:
+            description:
+              type: string
+              description: Description of Top Level Domain. Markdown-formatted.
+            registration_procedure:
+              type: string
+              description: Registration Procedure of Top Level Domain. Markdown-formatted.
+            transfer_procedure:
+              type: string
+              description: Transfer Procedure of Top Level Domain. Markdown-formatted.
+            trade_procedure:
+              type: string
+              description: Trade Procedure of Top Level Domain. Markdown-formatted.
+            general_advisory:
+              type: string
+              nullable: true
+              description: >
+                General advisory for the TLD, Markdown-formatted. Selected in
+                the request user's language, or the TLD Description default
+                language if no text exists for that language. null if the TLD
+                has no General Advisory linked.
+            registrar_lock:
+              type: string
+              nullable: true
+              description: The TLD's description of the Registrar Lock, Markdown, in the
+                request language.
+            registry_lock:
+              type: string
+              nullable: true
+              description: The TLD's description of the Registry Lock, Markdown, in the
+                request language.
+            trustee_service:
+              type: string
+              nullable: true
+              description: The TLD's description of the Trustee Service, Markdown, in the
+                request language.
+        promotions:
+          type: array
+          items:
+            type: object
+            properties:
+              type:
+                type: string
+                description: Type of promotion applicable to this TLD.
+                enum:
+                  - BUNDLE
+              data:
+                oneOf:
+                  - $ref: "#/components/schemas/TLDBundlePromotion"
+        technical:
+          type: object
+          properties:
+            deletion_period:
+              type: integer
+              examples:
+                - 45
+            grace_period:
+              type: integer
+              examples:
+                - 30
+            max_length:
+              type: integer
+              examples:
+                - 64
+            max_ns:
+              type: integer
+              examples:
+                - 5
+            min_length:
+              type: integer
+              examples:
+                - 2
+            min_ns:
+              type: integer
+              examples:
+                - 1
+            money_back_period:
+              type: integer
+              examples:
+                - 14
+            redemption_period:
+              type: integer
+              examples:
+                - 34
+            registration_years:
+              type: array
+              description: Selection of years that a new domain under this TLD can be
+                registered for.
+              items:
+                type: integer
+                examples:
+                  - 1
+            renewal_years:
+              type: array
+              description: Selection of years that an existing domain under this TLD can be
+                renewed for.
+              items:
+                type: integer
+                examples:
+                  - 1
+            max_registration_term_days:
+              type: integer
+              description: Maximum registration term (in days) that the domain can be
+                registered for from today. It is not possible to renew the
+                domain if new expiration date is more than max_registration_term
+                days away.
+              examples:
+                - 3650
+            requires_zonecheck:
+              type: boolean
+              examples:
+                - true
+            transfer_contains_renewal:
+              type: boolean
+              examples:
+                - false
+            transfer_lock_after_creation:
+              type: integer
+              description: Number of days of transfer lock after domain registration or
+                transfer.
+              examples:
+                - 60
+            transfer_lock_after_trade:
+              type: integer
+              description: Number of days of transfer lock after domain trade (owner change).
+              examples:
+                - 60
+            uses_admin_contacts:
+              type: boolean
+              examples:
+                - true
+            uses_billing_contacts:
+              type: boolean
+              examples:
+                - false
+            uses_tech_contacts:
+              type: boolean
+              examples:
+                - false
+        additional_contact_fields:
+          type: array
+          items:
+            type: object
+            properties:
+              field_name1:
+                type:
+                  - string
+                  - "null"
+                description: Name of field to check against field_value1 with operator1 on.
+                examples:
+                  - registrant_type
+              operator1:
+                type:
+                  - string
+                  - "null"
+                description: Operator for condition 1.
+                enum:
+                  - ==
+                  - "!="
+                  - IN
+                  - NOT IN
+              field_value1:
+                type:
+                  - string
+                  - "null"
+                description: Value to apply on field_name1 and operator1.
+                examples:
+                  - Private Person
+              field_name2:
+                type:
+                  - string
+                  - "null"
+                description: Name of field to check against field_value2 with operator2 on.
+                examples:
+                  - country
+              operator2:
+                type:
+                  - string
+                  - "null"
+                description: Operator for condition 2.
+                enum:
+                  - ==
+                  - "!="
+                  - IN
+                  - NOT IN
+              field_value2:
+                type:
+                  - string
+                  - "null"
+                description: Value to apply on field_name2 and operator2.
+                examples:
+                  - Finland
+              one_of:
+                type: boolean
+                description: If true, one of the required fields is required. If false, all of
+                  required fields are required.
+                examples:
+                  - false
+              required_fields:
+                type: array
+                description: Comma-separated list of additional field names that are required if
+                  conditions are fulfilled.
+                items:
+                  type: string
+                  examples:
+                    - id_number
+              apply_registrant:
+                type: boolean
+                description: Are the additional field(s) required for the registrant contact?
+                examples:
+                  - true
+              apply_admin:
+                type: boolean
+                description: Are the additional field(s) required for the administrative
+                  contact?
+                examples:
+                  - false
+              apply_tech:
+                type: boolean
+                description: Are the additional field(s) required for the technical contact?
+                examples:
+                  - false
+              apply_billing:
+                type: boolean
+                description: Are the additional field(s) required for the billing contact?
+                examples:
+                  - false
+    TLDDataProcessor:
+      type: object
+      description: A data processor involved in handling registration data for a TLD.
+      properties:
+        type:
+          type: string
+          description: Kind of data processor.
+          enum:
+            - PARTNER
+            - REGISTRY
+            - ESCROW
+            - OTHER
+        name:
+          type: string
+          description: Display name of the processor.
+          examples:
+            - Internetstiftelsen
+        country:
+          type: string
+          description: ISO 3166-1 alpha-2 country code of the processor.
+          examples:
+            - SE
+    TLDBundlePromotion:
+      type: object
+      description: This object describes the opportunity to register a matching domain
+        name together with the registration, transfer or renewal of another.
+        This is possible either free of charge or at a reduced rate, visible
+        from the properties.
+      properties:
+        tld:
+          type: string
+          description: Name of TLD under which you may register a matching domain in same
+            transaction.
+        when:
+          type: array
+          description: When is the promotion applicable, i.e. on registration, transfer
+            and/or renewal of another domain name?
+          items:
+            type: string
+            enum:
+              - REGISTRATION
+              - TRANSFER
+              - RENEWAL
+        price:
+          description: Cost of registering a matching domain. If zero, the bundle domain
+            is free of charge.
+          $ref: "#/components/schemas/PriceDetail"
+    DNSRecord:
+      type: object
+      properties:
+        id:
+          type: string
+          examples:
+            - abcde12345
+        name:
+          type: string
+          examples:
+            - "@"
+        type:
+          type: string
+          examples:
+            - A
+        ttl:
+          type: number
+          examples:
+            - 3600
+        content:
+          type: string
+          examples:
+            - 10.0.0.1
+        locked:
+          type: boolean
+          description: True when the record is locked and read-only. It means that it is
+            used by an addon service such as URL forwarding. To delete, remove
+            the addon service.
+          default: false
+        is_dynamic:
+          type: boolean
+          description: True when the record may be updated via the dynamic DNS API (A and
+            AAAA only).
+          default: false
+    DNSRecordList:
+      type: array
+      items:
+        $ref: "#/components/schemas/DNSRecord"
+    BINDImportRecord:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Relative record owner (`@` for the zone apex).
+          examples:
+            - www
+        type:
+          type: string
+          examples:
+            - A
+        ttl:
+          type: number
+          examples:
+            - 3600
+        content:
+          type: string
+          examples:
+            - 10.0.0.1
+    BINDImportIssue:
+      type: object
+      properties:
+        name:
+          type: string
+          examples:
+            - mail
+        type:
+          type: string
+          examples:
+            - PTR
+        ttl:
+          type: number
+          nullable: true
+          examples:
+            - 3600
+        content:
+          type: string
+        reason:
+          type: string
+          description: Why the record is invalid or unsupported.
+          examples:
+            - Record type PTR is not supported
+    BINDImportSummary:
+      type: object
+      properties:
+        import_id:
+          type: string
+          description: Pass this value to confirm_dns_import. Expires after 15 minutes.
+          examples:
+            - a1b2c3d4e5f64789a0b1c2d3e4f50617
+        parsed:
+          type: array
+          description: Records that will be appended if the import is confirmed. SOA and
+            NS are never included.
+          items:
+            $ref: "#/components/schemas/BINDImportRecord"
+        invalid:
+          type: array
+          items:
+            $ref: "#/components/schemas/BINDImportIssue"
+        unsupported:
+          type: array
+          items:
+            $ref: "#/components/schemas/BINDImportIssue"
+    DNSKey:
+      type: object
+      properties:
+        flags:
+          type: number
+          examples:
+            - 256
+          minimum: 256
+          maximum: 257
+        protocol:
+          type: number
+          examples:
+            - 3
+          minimum: 3
+          maximum: 3
+        alg:
+          type: number
+          examples:
+            - 13
+          minimum: 5
+          maximum: 16
+        pubKey:
+          type: string
+          examples:
+            - mdsswUyr3DPW132mOi8V9xESWE8jTo0dxCjjnopKl+GqJxpVXckHAeF+KkxLbxILfDLUT0rAK9iUzy1L53eKGQ==
+    DomainDNSKey:
+      allOf:
+        - $ref: "#/components/schemas/DNSKey"
+        - type: object
+          properties:
+            is_automatic:
+              type: boolean
+              description: True when DNSSEC automation set the key from the CDNSKEY records,
+                false when a user set it.
+              readOnly: true
+    DnssecAutomationStatus:
+      type: object
+      description: Details only; the domain list does not include this object.
+      required:
+        - last_run_at
+        - last_status
+        - last_result
+        - running
+      properties:
+        last_run_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: When DNSSEC automation last checked this domain. null if it never
+            has.
+          examples:
+            - 2026-11-20T10:00:00Z
+        last_status:
+          type:
+            - string
+            - "null"
+          enum:
+            - Success
+            - No change
+            - Proposed
+            - Failed
+            - null
+          description: Outcome of the last run. `Proposed` means the daily check found a
+            change that has not been applied yet.
+        last_result:
+          type:
+            - string
+            - "null"
+          description: Human-readable result message of the last run.
+          examples:
+            - DNSSEC bootstrapped with 2 DNSKEYs from CDNSKEY at ns1.example.com
+        running:
+          type: boolean
+          description: Whether a run for this domain is queued or in progress.
+    ContactList:
+      type: object
+      properties:
+        total:
+          type: number
+          examples:
+            - 10
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Contact"
+    Contact:
+      type: object
+      required:
+        - first_name
+        - last_name
+        - address1
+        - city
+        - zip_code
+        - country
+        - email
+        - phone
+        - language
+        - is_registrant
+      examples:
+        - id: jdh4ksdfdc
+          first_name: Jack
+          last_name: Johnson
+          company: My Corporation Ltd
+          address1: Jacks Street 123
+          address2: Apartment 456
+          zip_code: "123123123"
+          city: San Francisco
+          area: California
+          country: US
+          email: api@nordname.com
+          phone: "+358.401235533"
+          registrant_type: Private Person
+          country_of_citizenship: SE
+          id_number: "123456"
+          birth_date: 1996-06-20
+          is_registrant: true
+          register_number: "123456"
+          vat_number: vatNumber
+          language: en
+          additional:
+            US_APP_PURPOSE:
+              domain: test.us
+              value: C11
+      properties:
+        id:
+          type: string
+          readOnly: true
+        first_name:
+          examples:
+            - Jack
+          type: string
+        last_name:
+          examples:
+            - Johnson
+          type: string
+        company:
+          type:
+            - string
+            - "null"
+          examples:
+            - My Corporation Ltd
+        address1:
+          examples:
+            - Jack's Street 123
+          type: string
+        address2:
+          type:
+            - string
+            - "null"
+          examples:
+            - Apartment 456
+        zip_code:
+          examples:
+            - "123123123"
+          type: string
+        city:
+          examples:
+            - San Francisco
+          type: string
+        area:
+          type:
+            - string
+            - "null"
+          examples:
+            - California
+        country:
+          examples:
+            - US
+          maxLength: 2
+          minLength: 2
+          type: string
+        email:
+          examples:
+            - api@nordname.com
+          format: email
+          type: string
+        phone:
+          examples:
+            - "+358.503914343"
+          type: string
+        registrant_type:
+          type:
+            - string
+            - "null"
+          description: Possible values are the following:<br/> private person<br/>
+            company<br/> corporation<br/> institution<br/> political party<br/>
+            township<br/> government<br/> public community
+          enum:
+            - Private Person
+            - Company
+            - Corporation
+            - Institution
+            - Political Party
+            - Township
+            - Government
+            - Public Community
+            - null
+        country_of_citizenship:
+          type:
+            - string
+            - "null"
+          examples:
+            - US
+          maxLength: 2
+          minLength: 2
+        id_number:
+          type:
+            - string
+            - "null"
+        birth_date:
+          type:
+            - string
+            - "null"
+          examples:
+            - 1996-06-20
+          format: date
+        is_registrant:
+          examples:
+            - true
+          type: boolean
+        register_number:
+          type:
+            - string
+            - "null"
+        vat_number:
+          type:
+            - string
+            - "null"
+          format: ^(ATU[0-9]{8}|BE[01][0-9]{9}|BG[0-9]{9,10}|HR[0-9]{11}|CY[A-Z0-9]{9}|CZ[0-9]{8,10}|DK[0-9]{8}|EE[0-9]{9}|FI[0-9]{8}|FR[0-9A-Z]{2}[0-9]{9}|DE[0-9]{9}|EL[0-9]{9}|HU[0-9]{8}|IE([0-9]{7}[A-Z]{1,2}|[0-9][A-Z][0-9]{5}[A-Z])|IT[0-9]{11}|LV[0-9]{11}|LT([0-9]{9}|[0-9]{12})|LU[0-9]{8}|MT[0-9]{8}|NL[0-9]{9}B[0-9]{2}|PL[0-9]{10}|PT[0-9]{9}|RO[0-9]{2,10}|SK[0-9]{10}|SI[0-9]{8}|ES[A-Z]([0-9]{8}|[0-9]{7}[A-Z])|SE[0-9]{12}|GB([0-9]{9}|[0-9]{12}|GD[0-4][0-9]{2}|HA[5-9][0-9]{2}))$
+        language:
+          enum:
+            - en
+            - fi
+            - sv
+          examples:
+            - en
+          type: string
+        additional:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/DomainAdditionalField"
+    DomainAdditionalField:
+      type: object
+      required:
+        - value
+      examples:
+        - US_APP_PURPOSE:
+            domain: test.us
+            value: P3
+      properties:
+        value:
+          type: string
+    AuthorisedPerson:
+      type: object
+      required:
+        - name
+        - phone
+      properties:
+        name:
+          type: string
+          examples:
+            - Anna Admin
+        phone:
+          type: string
+          description: International format; "+358401234567" or "+358.401234567".
+          examples:
+            - "+358401234567"
+    AddonServiceStatus:
+      type: object
+      description: An addon service of a domain.
+      properties:
+        ordered:
+          type: boolean
+        paid:
+          type: boolean
+        paid_until:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          nullable: true
+          enum:
+            - Awaiting domain
+            - Awaiting trade
+            - Active
+            - Expired
+            - Cancelled
+            - null
+        state:
+          type: string
+          enum:
+            - Disabled
+            - Enabling
+            - Enabled
+            - Disabling
+            - Enable requested
+            - Disable requested
+        enabled:
+          type: boolean
+        cancel_at_period_end:
+          type: boolean
+        authorised_persons:
+          type: array
+          description: Registry Lock only, in GET /domain/{domain}.
+          items:
+            $ref: "#/components/schemas/AuthorisedPerson"
+    AddonServiceResult:
+      type: object
+      properties:
+        status:
+          type: integer
+        state:
+          type: string
+        completed:
+          type: boolean
+        detail:
+          type: string
+        passphrase:
+          type: string
+          description: "Registrar Lock: the passphrase to store and send back to confirm
+            enabling. It is needed to disable the lock."
+          examples:
+            - K7Q2-M9XA-4RTD-P0LZ
+        key_sent_to:
+          type: string
+          description: "Registry Lock: the masked phone number the registry sent the
+            unlock key to."
+          examples:
+            - +358 *** **67
+        addon_service:
+          $ref: "#/components/schemas/AddonServiceStatus"
+    TLDTerm:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+            - AGREEMENT
+            - REGISTRY_POLICY
+            - PRIVACY_POLICY
+            - REGISTRAR_LOCK_AGREEMENT
+            - REGISTRY_LOCK_AGREEMENT
+            - TRUSTEE_SERVICE_AGREEMENT
+            - OTHER
+        title:
+          type: string
+          nullable: true
+        url:
+          type: string
+          nullable: true
+          description: The document's address. For a file this is where the public website
+            publishes it, /agreements/{tld}/{type}{-n}.{ext} under the public
+            website; null when no public website URL is set.
+          examples:
+            - https://nordname.com/agreements/com/agreement.pdf
+        source:
+          type: string
+          enum:
+            - file
+            - url
+    TLDAddonServiceFeature:
+      type: object
+      properties:
+        available:
+          type: boolean
+        price:
+          description: Yearly price, net and with VAT for the customer or the guest's
+            billing country. Null when not available or without a price.
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/PriceDetail"
+        activation:
+          type: string
+          enum:
+            - registry
+            - support
+          description: "Registrar Lock and Registry Lock: who sets the lock, the registry
+            client or customer support."
+        deactivation:
+          type: string
+          enum:
+            - registry
+            - support
+          description: "Registrar Lock and Registry Lock: who removes the lock, the
+            registry client or customer support."
+        unlock_key:
+          type: boolean
+          description: Registry Lock only. Removing the lock needs a key the registry
+            sends by SMS.
+        min_authorised_persons:
+          type: integer
+        max_authorised_persons:
+          type: integer
+    AddonServicePrice:
+      type: object
+      properties:
+        yearly:
+          $ref: "#/components/schemas/PriceDetail"
+        pro_rata:
+          description: Price until the domain's paid-until date, for a domain on the
+            account.
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/PriceDetail"
+        pro_rata_until:
+          type: string
+          format: date-time
+          nullable: true
+    DomainBatchRequest:
+      type: object
+      required:
+        - domains
+        - operation
+        - parameters
+      properties:
+        domains:
+          type: array
+          description: List of domain names to perform the batch operation on
+          items:
+            type: string
+          minItems: 1
+          maxItems: 100
+          example:
+            - example1.com
+            - example2.net
+            - example3.org
+        operation:
+          type: string
+          description: Type of batch operation to perform
+          enum:
+            - toggle_features
+            - change_nameservers
+            - change_contacts
+            - set_dnssec
+          example: toggle_features
+        parameters:
+          type: object
+          description: Operation-specific parameters
+          oneOf:
+            - $ref: "#/components/schemas/DomainBatchToggleFeaturesParams"
+            - $ref: "#/components/schemas/DomainBatchNameserversParams"
+            - $ref: "#/components/schemas/DomainBatchContactsParams"
+            - $ref: "#/components/schemas/DomainBatchDnssecParams"
+    DomainBatchToggleFeaturesParams:
+      type: object
+      description: Parameters for toggling domain features
+      properties:
+        auto_renew:
+          type: boolean
+          description: New auto_renew setting for all domains
+        privacy:
+          type: boolean
+          description: New privacy setting for all domains
+        transfer_lock:
+          type: boolean
+          description: New transfer_lock setting for all domains
+      additionalProperties: false
+      minProperties: 1
+    DomainBatchNameserversParams:
+      type: object
+      required:
+        - nameservers
+      description: Parameters for changing nameservers
+      properties:
+        nameservers:
+          type: array
+          description: New nameservers for all domains
+          items:
+            type: string
+          minItems: 2
+          maxItems: 10
+          example:
+            - ns1.example.com
+            - ns2.example.com
+      additionalProperties: false
+    DomainBatchContactsParams:
+      type: object
+      description: Parameters for changing domain contacts
+      properties:
+        admin:
+          type: string
+          description: New administrative contact ID for all domains
+        tech:
+          type: string
+          description: New technical contact ID for all domains
+        billing:
+          type: string
+          description: New billing contact ID for all domains
+      additionalProperties: false
+      minProperties: 1
+    DomainBatchDnssecParams:
+      type: object
+      description: Parameters for setting DNSSEC keys
+      properties:
+        dnskey1:
+          $ref: "#/components/schemas/DNSKey"
+        dnskey2:
+          $ref: "#/components/schemas/DNSKey"
+      additionalProperties: false
+      minProperties: 1
+    DomainBatchResponse:
+      type: object
+      required:
+        - status
+        - detail
+        - batch_id
+        - domains_count
+        - operation
+      properties:
+        status:
+          type: integer
+          description: HTTP status code
+          example: 202
+        detail:
+          type: string
+          description: Human-readable description of the operation status
+          example: Batch operation queued successfully
+        batch_id:
+          type: string
+          description: Unique identifier for the batch operation
+          example: batch_20241201_abc123
+        domains_count:
+          type: integer
+          description: Number of domains included in the batch operation
+          example: 3
+        operation:
+          type: string
+          description: Type of operation that was queued
+          enum:
+            - toggle_features
+            - change_nameservers
+            - change_contacts
+            - set_dnssec
+          example: toggle_features
+        estimated_completion:
+          type: string
+          format: date-time
+          description: Estimated completion time for the batch operation
+          example: 2024-12-01T15:30:00Z
+        warnings:
+          type: array
+          description: Any warnings about domains that may not be processed
+          items:
+            type: object
+            properties:
+              domain:
+                type: string
+                example: example.com
+              warning:
+                type: string
+                example: Domain is currently locked and operation may fail
+    DropcatchOrder:
+      type: object
+      required:
+        - id
+        - domain
+        - tld
+        - status
+        - registry
+        - registrant
+      properties:
+        id:
+          type: string
+          description: Dropcatch order ID
+          examples:
+            - DROPCATCH-fi-000001
+        domain:
+          type: string
+          description: Domain name being dropcatched.
+          examples:
+            - example.fi
+        tld:
+          type: string
+          description: Top Level Domain
+          examples:
+            - fi
+        status:
+          type: string
+          description: Current status of the dropcatch order
+          enum:
+            - Pending refresh
+            - Waiting for expiry
+            - Waiting for deletion
+            - Waiting for release
+            - Processing
+            - Succeeded
+            - Completed
+            - Failed
+            - Cancelled
+            - Lost
+          examples:
+            - Pending refresh
+        expires:
+          type: string
+          format: date-time
+          description: Domain expiration date
+          examples:
+            - 2024-12-31T23:59:59Z
+        deletion_earliest:
+          type: string
+          format: date-time
+          description: Estimated deletion date
+          examples:
+            - 2025-01-01T00:00:00Z
+        registrant:
+          type: string
+          description: Registrant contact ID
+          examples:
+            - contact-123
+        created_at:
+          type: string
+          format: date-time
+          description: Order creation timestamp
+          examples:
+            - 2024-01-15T10:30:00Z
+    DropcatchOrderList:
+      type: object
+      properties:
+        total:
+          type: integer
+          description: Total number of dropcatch orders
+          examples:
+            - 10
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/DropcatchOrder"
+    DropcatchOrderRequest:
+      type: object
+      required:
+        - domain
+        - registrant
+      properties:
+        domain:
+          type: string
+          description: Domain name to dropcatch
+          examples:
+            - example.fi
+        registrant:
+          type: string
+          description: Registrant contact ID
+          examples:
+            - contact-123
+        status:
+          type: string
+          description: Initial status (optional, defaults to 'Pending refresh')
+          enum:
+            - Pending refresh
+            - Waiting for expiry
+            - Waiting for deletion
+            - Waiting for release
+          examples:
+            - Pending refresh
+    DroplistResponse:
+      type: object
+      required:
+        - total
+        - data
+        - page
+        - size
+      properties:
+        total:
+          type: integer
+          description: Total number of domains matching the query
+          example: 150
+        data:
+          type: array
+          description: List of domain records
+          items:
+            $ref: "#/components/schemas/DroplistDomain"
+        page:
+          type: integer
+          description: Current page number (1-indexed)
+          example: 1
+        size:
+          type: integer
+          description: Number of results per page
+          example: 50
+    DroplistDomain:
+      type: object
+      required:
+        - domain_name
+        - tld
+        - registered_at
+        - expires_at
+        - drop_date
+        - domain_length
+      properties:
+        domain_name:
+          type: string
+          description: Domain name without TLD
+          example: example
+        tld:
+          type: string
+          description: Top Level Domain
+          example: fi
+        registered_at:
+          type: string
+          format: date-time
+          description: Date when the domain was registered
+          example: 2020-01-15T10:30:00Z
+        expires_at:
+          type: string
+          format: date-time
+          description: Date when the domain validity expired
+          example: 2024-01-15T10:30:00Z
+        drop_date:
+          type: string
+          format: date-time
+          description: Estimated date when the domain will be dropped (30 days after
+            last_validity_date)
+          example: 2024-02-14T10:30:00Z
+        domain_length:
+          type: integer
+          description: Character length of the domain name
+          example: 7
+tags:
+  - name: domain
+    description: Register, transfer and manage domains
+  - name: contact
+    description: Manage domain contacts

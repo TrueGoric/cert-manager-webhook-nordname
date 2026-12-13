@@ -1,0 +1,168 @@
+# Default values for cert-manager-webhook-nordname.
+
+# The solver serialises duplicate present calls in-process. Keep this at 1
+# unless a distributed lock is added.
+replicaCount: 1
+
+image:
+  repository: ghcr.io/truegoric/cert-manager-webhook-nordname
+  pullPolicy: IfNotPresent
+  # Defaults to .Chart.AppVersion when empty.
+  tag: ""
+  # Optional image digest (sha256:...). When set, it takes precedence over tag.
+  digest: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  # Defaults to the chart fullname.
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 443
+
+containerPort: 8443
+
+config:
+  # Aggregated API group. Must match the APIService and the Issuer groupName.
+  groupName: acme.example.com
+  # API resource and Issuer solverName.
+  solverName: nordname
+  # `kubernetes` uses TokenReview/SubjectAccessReview. `disabled` is for local
+  # development only and must not be used with untrusted workloads.
+  authMode: kubernetes
+
+  # Exact zones the solver may modify. Empty denies every challenge.
+  allowedZones:
+    - example.com
+  requireAcmePrefix: true
+  validateAcmeValue: true
+
+  ttl: 3600
+  maxConcurrent: 8
+  requestTimeoutSecs: 30
+  rateLimitPerMinute: 60
+  httpTimeoutSecs: 10
+  maxRetries: 2
+  retryBaseMs: 200
+  maxResponseBytes: 4194304
+  maxZoneRecords: 10000
+
+  # Optional NordName API override. Changing this also requires updating
+  # networkPolicy.cilium.nordnameHosts when the Cilium policy is enabled.
+  apiUrl: ""
+  allowedHosts: api.nordname.fi,api.ote.nordname.fi
+  customerUuid: ""
+
+  # Development-only switches. Keep false in production.
+  allowInsecureHttp: false
+  nordnameAllowInsecureHttp: false
+
+  rustLog: info
+
+nordname:
+  # Secret in the release namespace containing the NordName API key.
+  existingSecret: nordname-api-key
+  secretKey: api-key
+
+kubernetes:
+  # Optional in-cluster API overrides. Leave empty to use the service account
+  # defaults from the container image.
+  apiUrl: ""
+  caFile: ""
+  tokenFile: ""
+
+tls:
+  # Defaults to <fullname>-webhook-tls. Set this when certificate.create=false.
+  secretName: ""
+  certFile: /tls/tls.crt
+  keyFile: /tls/tls.key
+
+certificate:
+  create: true
+  duration: 168h
+  renewBefore: 48h
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Always
+
+issuer:
+  # Creates the self-signed Issuer used by the serving Certificate. If false,
+  # create an Issuer named <fullname>-selfsign yourself.
+  create: true
+
+apiservice:
+  create: true
+  groupPriorityMinimum: 1000
+  versionPriority: 15
+  # Do not enable in production. The APIService trusts the injected CA bundle.
+  insecureSkipTLSVerify: false
+  # Base64-encoded CA bundle for a bring-your-own serving certificate. Leave
+  # empty when certificate.create=true so cainjector injects it.
+  caBundle: ""
+
+rbac:
+  create: true
+  certManagerServiceAccount:
+    name: cert-manager
+    namespace: cert-manager
+
+networkPolicy:
+  # A standard Kubernetes NetworkPolicy is used by default so the chart works
+  # on clusters without Cilium. It restricts ingress to the webhook port.
+  enabled: true
+  ingress:
+    # Empty allows any source on the webhook port. Set NetworkPolicyPeer
+    # objects here to restrict callers further on non-Cilium clusters.
+    from: []
+
+  # Optional Cilium-specific policy. When enabled it replaces the standard
+  # NetworkPolicy and adds kube-apiserver ingress plus NordName FQDN egress.
+  cilium:
+    enabled: false
+    ingressFromEntities:
+      - kube-apiserver
+      - host
+    nordnameHosts:
+      - api.nordname.fi
+      - api.ote.nordname.fi
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+
+extraEnv: []
+extraEnvFrom: []

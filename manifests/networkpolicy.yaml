@@ -1,0 +1,82 @@
+# The solver is an aggregated API backend. Only the kube-apiserver may call the
+# challenge endpoint; kubelet probes come from the host entity. Direct pod
+# access is also rejected by the TokenReview/SubjectAccessReview check in the
+# process, but network-level restriction is the first line of defence.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: acme-solver
+  namespace: cert-manager-acme-nordname
+  labels:
+    app.kubernetes.io/name: acme-solver
+    app.kubernetes.io/part-of: cert-manager-webhook-nordname
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: acme-solver
+  ingress:
+    - fromEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+    # If your managed control plane is not recognized as the
+    # `kube-apiserver` entity, add its control-plane CIDR here, for example:
+    # - fromCIDR:
+    #     - 10.0.0.0/16
+    # Then verify that the APIService reports Available=True.
+  egress:
+    # TokenReview and SubjectAccessReview calls. Neither rule restricts ports:
+    # Cilium rejects a policy that combines `toServices` with `toPorts`, and
+    # the API server endpoint port (usually 6443) is not the Service port
+    # (443). Both rules still admit only the API server endpoints.
+    - toEntities:
+        - kube-apiserver
+    # Fallback for clusters where the API server is reached through the
+    # in-cluster kubernetes Service rather than a recognized entity. Cilium
+    # resolves it to the API server endpoint IPs.
+    - toServices:
+        - k8sService:
+            serviceName: kubernetes
+            namespace: default
+    # Cluster DNS for the NordName API name.
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - protocol: TCP
+              port: "53"
+---
+# Cilium requires ToFQDN rules to live in a policy that contains no other
+# To* selectors. This rule permits only the NordName API hostnames.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: acme-solver-nordname
+  namespace: cert-manager-acme-nordname
+  labels:
+    app.kubernetes.io/name: acme-solver
+    app.kubernetes.io/part-of: cert-manager-webhook-nordname
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: acme-solver
+  egress:
+    - toFQDNs:
+        - matchName: api.nordname.fi
+        - matchName: api.ote.nordname.fi
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

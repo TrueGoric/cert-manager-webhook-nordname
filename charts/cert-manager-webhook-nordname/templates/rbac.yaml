@@ -1,0 +1,68 @@
+{{- if .Values.rbac.create }}
+# cert-manager creates ChallengePayloads through the aggregated API server.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "cert-manager-webhook-nordname.rbacName" . }}-nordname
+  labels:
+    {{- include "cert-manager-webhook-nordname.labels" . | nindent 4 }}
+rules:
+  - apiGroups:
+      - {{ .Values.config.groupName | quote }}
+    resources:
+      - {{ .Values.config.solverName | quote }}
+    verbs:
+      - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "cert-manager-webhook-nordname.rbacName" . }}-nordname
+  labels:
+    {{- include "cert-manager-webhook-nordname.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "cert-manager-webhook-nordname.rbacName" . }}-nordname
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.rbac.certManagerServiceAccount.name | quote }}
+    namespace: {{ .Values.rbac.certManagerServiceAccount.namespace | quote }}
+---
+# The webhook validates the forwarded caller token with TokenReview and then
+# asks the API server whether that user may create the solver resource.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "cert-manager-webhook-nordname.rbacName" . }}-auth
+  labels:
+    {{- include "cert-manager-webhook-nordname.labels" . | nindent 4 }}
+rules:
+  - apiGroups:
+      - authentication.k8s.io
+    resources:
+      - tokenreviews
+    verbs:
+      - create
+  - apiGroups:
+      - authorization.k8s.io
+    resources:
+      - subjectaccessreviews
+    verbs:
+      - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "cert-manager-webhook-nordname.rbacName" . }}-auth
+  labels:
+    {{- include "cert-manager-webhook-nordname.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "cert-manager-webhook-nordname.rbacName" . }}-auth
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "cert-manager-webhook-nordname.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

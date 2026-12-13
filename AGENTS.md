@@ -1,0 +1,97 @@
+# AGENTS.md
+
+Rust cert-manager ACME DNS-01 solver for NordName. The crate is `acme-solver`
+(lib `acme_solver`), a Kubernetes aggregated-API backend rather than a
+conventional admission webhook.
+
+## Commands
+
+Run from the repo root, in this order:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
+cargo audit
+```
+
+- No cluster, TLS certs, env vars, or network services are needed for tests;
+  they use `wiremock` doubles.
+- Focused tests: `cargo test --test webhook_api rate_limited` or
+  `cargo test --test nordname_provider cleanup`. Unit tests are inside modules
+  (`cargo test --lib config::`).
+- All four commands above were verified on Rust 1.100. The Dockerfile pins
+  `rust:1.100-bookworm`; do not rely on newer compiler features.
+- Container build: `docker build -t cert-manager-webhook-nordname:0.1.0 .`
+  (uses `cargo build --release --locked` on a distroless nonroot runtime).
+- CI in `.github/workflows/container.yaml` builds on pull requests and pushes
+  the multi-arch image to GHCR on the default branch and `v*` tags.
+- `.github/workflows/ci.yaml` runs formatting, clippy, tests, and `cargo audit`.
+- Helm chart: `charts/cert-manager-webhook-nordname`. Validate changes with
+  `helm lint charts/cert-manager-webhook-nordname` and
+  `helm template acme-solver charts/cert-manager-webhook-nordname --namespace cert-manager-acme-nordname`.
+  The chart defaults to a standard NetworkPolicy; Cilium is opt-in via
+  `networkPolicy.cilium.enabled=true`.
+
+## Architecture
+
+- cert-manager does not call the Service directly. The kube-apiserver proxies
+  `POST /apis/{GROUP_NAME}/v1alpha1/{SOLVER_NAME}` to this process; the handler
+  validates the forwarded token with `TokenReview` + `SubjectAccessReview`
+  (`src/auth.rs`).
+- `src/webhook/` owns protocol types and routing; `src/solver.rs` owns
+  provider-independent validation, DNS scope policy, and dispatch;
+  `src/provider/nordname/` owns NordName HTTP details. Registrar changes belong
+  behind `DnsProvider` (`src/provider/mod.rs`).
+- NordName is the only shipped provider. The internal `DnsProvider` boundary
+  keeps registrar code isolated; adding another would require registering it in
+  `src/main.rs` and updating RBAC and the `ClusterIssuer` example.
+- `cleanup` must match record **name and value** (duplicate validations for one
+  name coexist); `present` must be idempotent.
+- Response contract: malformed/invalid requests → 400; policy denial → 403;
+  unknown group/solver → 404; auth failure → 401/403; rate limit → 429.
+  Provider failures are deliberately HTTP 200 with `response.success=false`,
+  because cert-manager surfaces that message on the `Challenge`.
+- One replica is intentional: duplicate-present serialization is in-process.
+  Adding replicas requires a distributed lock or provider-level deduplication.
+
+## Configuration traps
+
+- `NORDNAME_ALLOWED_ZONES` defaults to empty, which denies every challenge. The
+  Deployment sets `example.com`; preserve that default, do not "fix" it in code.
+- Challenge TTL is clamped to 60–3600 seconds (`MIN_TTL`/`MAX_TTL`); per-Issuer
+  config may only lower it.
+- TLS is required unless `ALLOW_INSECURE_HTTP=true`. The NordName API requires
+  HTTPS and an exact host allowlist unless the corresponding opt-out is set.
+- `rustls` is configured with the `ring` provider; the provider is installed
+  explicitly in `src/main.rs`.
+- NordName uses `Authorization: token <key>`. Never log the API key or TXT
+  value; the `Debug` impls redact them.
+- `manifests/networkpolicy.yaml` is Cilium-specific (`CiliumNetworkPolicy`),
+  not a standard Kubernetes NetworkPolicy. `APIService.spec.group` must match
+  `GROUP_NAME` and the Issuer `groupName`.
+
+## Security invariants
+
+- Never make `AUTH_MODE=disabled` the default or remove the TokenReview/SAR
+  check. `disabled` exists only for local development.
+- Keep the empty `NORDNAME_ALLOWED_ZONES` default a deny-all; do not widen it in
+  code. The Deployment selects the allowed zone explicitly.
+- Preserve the ACME prefix, 43-character digest, TTL, and exact-zone checks in
+  `src/solver.rs`; they are server-side controls independent of Issuer config.
+- Do not log the API key, customer UUID, or TXT value. New error paths must
+  redact/truncate like the NordName client.
+- Keep response-size caps, redirect disabling, auth response limits, and the
+  response-bytes/concurrency budget. Removing them reopens memory and SSRF
+  classes of bugs.
+- Keep `cleanup` matching both record name and value; never delete by name
+  alone.
+- Keep the single-replica assumption unless a distributed lock is added.
+
+## Repository state
+
+- `api-nordname.yaml` is the upstream NordName API v3 specification; consult it
+  before changing endpoint paths or payload fields.
+- Integration tests live in `tests/`; each test crate pulls in the shared
+  stateful double via `mod support;`, so `tests/support/mod.rs` is compiled per
+  test binary (hence its `#![allow(dead_code)]`).

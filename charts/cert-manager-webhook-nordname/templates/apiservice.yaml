@@ -1,0 +1,25 @@
+{{- if .Values.apiservice.create }}
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1alpha1.{{ .Values.config.groupName }}
+  labels:
+    {{- include "cert-manager-webhook-nordname.labels" . | nindent 4 }}
+  {{- if .Values.certificate.create }}
+  annotations:
+    cert-manager.io/inject-ca-from: "{{ .Release.Namespace }}/{{ include "cert-manager-webhook-nordname.fullname" . }}-webhook-tls"
+  {{- end }}
+spec:
+  group: {{ .Values.config.groupName | quote }}
+  version: v1alpha1
+  groupPriorityMinimum: {{ .Values.apiservice.groupPriorityMinimum }}
+  versionPriority: {{ .Values.apiservice.versionPriority }}
+  insecureSkipTLSVerify: {{ .Values.apiservice.insecureSkipTLSVerify }}
+  {{- with .Values.apiservice.caBundle }}
+  caBundle: {{ . | quote }}
+  {{- end }}
+  service:
+    name: {{ include "cert-manager-webhook-nordname.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+    port: {{ .Values.service.port }}
+{{- end }}

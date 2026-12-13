@@ -1,0 +1,26 @@
+# Example only: not included in the Kustomization.
+#
+# Replace the email, ACME server and dnsZones, then apply deliberately. The
+# groupName and solverName must match the webhook Deployment and APIService.
+# The solver's NORDNAME_ALLOWED_ZONES must include the zone selected here; the
+# dnsZones selector alone is not a server-side authorization boundary.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-production
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: admin@example.com
+    privateKeySecretRef:
+      name: letsencrypt-production-account-key
+    solvers:
+      - selector:
+          dnsZones:
+            - example.com
+        dns01:
+          webhook:
+            groupName: acme.example.com
+            solverName: nordname
+            config:
+              ttl: 3600

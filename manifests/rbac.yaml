@@ -1,0 +1,73 @@
+# cert-manager does not call the webhook Service directly. It creates a
+# ChallengePayload through the aggregated API server, which authorizes the
+# request as a normal Kubernetes API call. The cert-manager controller service
+# account therefore needs `create` permission on the solver resource.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: acme-solver:nordname
+  labels:
+    app.kubernetes.io/name: acme-solver
+    app.kubernetes.io/part-of: cert-manager-webhook-nordname
+rules:
+  - apiGroups:
+      - acme.example.com
+    resources:
+      - nordname
+    verbs:
+      - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: acme-solver:nordname
+  labels:
+    app.kubernetes.io/name: acme-solver
+    app.kubernetes.io/part-of: cert-manager-webhook-nordname
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: acme-solver:nordname
+subjects:
+  - kind: ServiceAccount
+    name: cert-manager
+    namespace: cert-manager
+---
+# The webhook validates the forwarded caller token with TokenReview and then
+# asks the API server whether that user may create the solver resource.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: acme-solver:auth
+  labels:
+    app.kubernetes.io/name: acme-solver
+    app.kubernetes.io/part-of: cert-manager-webhook-nordname
+rules:
+  - apiGroups:
+      - authentication.k8s.io
+    resources:
+      - tokenreviews
+    verbs:
+      - create
+  - apiGroups:
+      - authorization.k8s.io
+    resources:
+      - subjectaccessreviews
+    verbs:
+      - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: acme-solver:auth
+  labels:
+    app.kubernetes.io/name: acme-solver
+    app.kubernetes.io/part-of: cert-manager-webhook-nordname
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: acme-solver:auth
+subjects:
+  - kind: ServiceAccount
+    name: acme-solver
+    namespace: cert-manager-acme-nordname

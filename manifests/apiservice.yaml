@@ -1,0 +1,21 @@
+# The kube-apiserver proxies ChallengePayload creates to this Service.
+# cert-manager's cainjector fills caBundle from the serving Certificate.
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1alpha1.acme.example.com
+  labels:
+    app.kubernetes.io/name: acme-solver
+    app.kubernetes.io/part-of: cert-manager-webhook-nordname
+  annotations:
+    cert-manager.io/inject-ca-from: cert-manager-acme-nordname/acme-solver-webhook-tls
+spec:
+  group: acme.example.com
+  version: v1alpha1
+  groupPriorityMinimum: 1000
+  versionPriority: 15
+  insecureSkipTLSVerify: false
+  service:
+    name: acme-solver
+    namespace: cert-manager-acme-nordname
+    port: 443

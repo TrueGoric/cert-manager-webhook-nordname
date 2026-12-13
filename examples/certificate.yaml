@@ -1,0 +1,17 @@
+# Example only: not included in the Kustomization.
+#
+# A wildcard and its apex share the _acme-challenge name but use different TXT
+# values. The solver matches on name plus value during cleanup.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: example-com
+  namespace: default
+spec:
+  secretName: example-com-tls
+  dnsNames:
+    - example.com
+    - "*.example.com"
+  issuerRef:
+    name: letsencrypt-production
+    kind: ClusterIssuer

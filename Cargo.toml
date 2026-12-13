@@ -1,0 +1,46 @@
+[package]
+name = "acme-solver"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "cert-manager ACME DNS-01 webhook solver for NordName"
+readme = "README.md"
+repository = "https://github.com/TrueGoric/cert-manager-webhook-nordname"
+keywords = ["cert-manager", "acme", "dns01", "kubernetes", "nordname"]
+categories = ["network-programming"]
+
+[lib]
+name = "acme_solver"
+path = "src/lib.rs"
+
+[[bin]]
+name = "acme-solver"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+axum = "0.8"
+axum-server = { version = "0.9", features = ["tls-rustls-no-provider"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "time"] }
+tower-http = { version = "0.6", default-features = false, features = ["timeout"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+url = "2"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+tower = { version = "0.5", features = ["util"] }
+wiremock = "0.6"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = "symbols"
