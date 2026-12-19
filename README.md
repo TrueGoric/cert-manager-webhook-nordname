@@ -291,7 +291,9 @@ The test suite covers:
 
 The GitHub Actions workflow in `.github/workflows/container.yaml` builds and
 publishes the image to GitHub Container Registry only when a `v*` tag is
-pushed. Branch pushes and pull requests do not publish images.
+pushed, then creates a GitHub Release for that tag with changelog generated
+from the commit history. Branch pushes and pull requests do not publish images
+or releases.
 
 This repository publishes the image as
 `ghcr.io/truegoric/cert-manager-webhook-nordname`. The Helm chart uses that

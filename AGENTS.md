@@ -25,8 +25,9 @@ cargo audit
 - Container build: `docker build -t cert-manager-webhook-nordname:0.1.0 .`
   (uses `cargo build --release --locked` on a distroless nonroot runtime).
 - `.github/workflows/container.yaml` publishes the multi-arch image to GHCR
-  only when a `v*` tag is pushed; branch pushes and pull requests do not
-  publish images.
+  and then creates a GitHub Release with generated changelog notes only when a
+  `v*` tag is pushed; branch pushes and pull requests do not publish images or
+  releases.
 - `.github/workflows/ci.yaml` runs formatting, clippy, tests, and `cargo audit`.
 - Helm chart: `charts/cert-manager-webhook-nordname`. Validate changes with
   `helm lint charts/cert-manager-webhook-nordname` and
