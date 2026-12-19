@@ -300,8 +300,8 @@ This repository publishes the image as
 repository by default. Manual build:
 
 ```sh
-docker build -t ghcr.io/truegoric/cert-manager-webhook-nordname:0.1.0 .
-docker push ghcr.io/truegoric/cert-manager-webhook-nordname:0.1.0
+docker build -t ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.0 .
+docker push ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.0
 ```
 
 The Dockerfile pins base images by digest and runs as a distroless non-root
