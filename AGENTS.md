@@ -24,8 +24,9 @@ cargo audit
   `rust:1.100-bookworm`; do not rely on newer compiler features.
 - Container build: `docker build -t cert-manager-webhook-nordname:0.1.0 .`
   (uses `cargo build --release --locked` on a distroless nonroot runtime).
-- CI in `.github/workflows/container.yaml` builds on pull requests and pushes
-  the multi-arch image to GHCR on the default branch and `v*` tags.
+- `.github/workflows/container.yaml` publishes the multi-arch image to GHCR
+  only when a `v*` tag is pushed; branch pushes and pull requests do not
+  publish images.
 - `.github/workflows/ci.yaml` runs formatting, clippy, tests, and `cargo audit`.
 - Helm chart: `charts/cert-manager-webhook-nordname`. Validate changes with
   `helm lint charts/cert-manager-webhook-nordname` and
