@@ -72,9 +72,15 @@ spec:
             serviceName: kubernetes
             namespace: default
     - toEndpoints:
+        # Upstream CoreDNS manifests label pods k8s-app=kube-dns, while some
+        # distributions (for example the UpCloud UKS CoreDNS Helm release) use
+        # k8s-app=coredns. Allow both so FQDN egress can populate its DNS cache.
         - matchLabels:
             io.kubernetes.pod.namespace: kube-system
             k8s-app: kube-dns
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: coredns
       toPorts:
         - ports:
             - port: "53"

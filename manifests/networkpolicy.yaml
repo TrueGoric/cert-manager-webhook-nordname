@@ -59,11 +59,16 @@ spec:
         - k8sService:
             serviceName: kubernetes
             namespace: default
-    # Cluster DNS for the NordName API name.
+    # Cluster DNS for the NordName API name. Upstream CoreDNS manifests use
+    # k8s-app=kube-dns while some distributions (for example the UpCloud UKS
+    # CoreDNS Helm release) use k8s-app=coredns; allow both labels.
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: kube-system
             k8s-app: kube-dns
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: coredns
       toPorts:
         - ports:
             - port: "53"

@@ -22,14 +22,14 @@ cargo audit
   (`cargo test --lib config::`).
 - All four commands above were verified on Rust 1.100. The Dockerfile pins
   `rust:1.100-bookworm`; do not rely on newer compiler features.
-- Container build: `docker build -t cert-manager-webhook-nordname:0.2.4 .`
+- Container build: `docker build -t cert-manager-webhook-nordname:0.2.5 .`
   (uses `cargo build --release --locked` on a distroless nonroot runtime).
 - `.github/workflows/container.yaml` publishes the multi-arch image to GHCR
   and then creates a GitHub Release with generated changelog notes only when a
   `v*` tag is pushed; branch pushes and pull requests do not publish images or
   releases.
 - On every version bump, commit the change and create an annotated `vX.Y.Z` tag
-  for that commit (for example `git tag -a v0.2.4 -m v0.2.4`), then push the
+  for that commit (for example `git tag -a v0.2.5 -m v0.2.5`), then push the
   commit and tag so the container workflow can publish the release.
 - `.github/workflows/ci.yaml` runs formatting, clippy, tests, and `cargo audit`.
 - Helm chart: `charts/cert-manager-webhook-nordname`. Validate changes with
@@ -80,6 +80,10 @@ cargo audit
 - `manifests/networkpolicy.yaml` is Cilium-specific (`CiliumNetworkPolicy`),
   not a standard Kubernetes NetworkPolicy. `APIService.spec.group` must match
   `GROUP_NAME` and the Issuer `groupName`.
+- The chart's Cilium DNS egress rule must allow both the upstream
+  `k8s-app: kube-dns` label and the CoreDNS Helm-chart `k8s-app: coredns` label
+  (used by UpCloud UKS); otherwise FQDN egress never populates its DNS cache
+  and NordName API requests time out.
 - The chart's Cilium policy defaults to ingress from the `kube-apiserver` and
   `host` entities. Managed control planes that proxy kube-apiserver traffic
   through an in-cluster agent (for example UpCloud UKS

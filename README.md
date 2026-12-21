@@ -335,8 +335,8 @@ This repository publishes the image as
 repository by default. Manual build:
 
 ```sh
-docker build -t ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.4 .
-docker push ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.4
+docker build -t ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.5 .
+docker push ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.5
 ```
 
 The Dockerfile pins base images by digest and runs as a distroless non-root
@@ -383,6 +383,9 @@ passed through the Issuer: they stay in the Deployment's mounted Secret.
 - **API egress.** If you change `NORDNAME_API_URL` or `NORDNAME_ALLOWED_HOSTS`,
   update the Cilium `toFQDNs` egress rule in `manifests/networkpolicy.yaml`, or
   `networkPolicy.cilium.nordnameHosts` in the Helm chart, to the same hostname.
+  The Cilium DNS egress rule allows both `k8s-app: kube-dns` and
+  `k8s-app: coredns` in `kube-system`, covering upstream CoreDNS manifests and
+  Helm-based CoreDNS distributions such as UpCloud UKS.
 - **Kubernetes API access.** The pod mounts a service account token solely to
   read `kube-system/extension-apiserver-authentication` and call
   SubjectAccessReview. It has no permission to read Secrets or modify other

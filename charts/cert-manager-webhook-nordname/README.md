@@ -31,7 +31,9 @@ The chart works on clusters without Cilium:
   `NetworkPolicyPeer` objects to narrow the sources.
 - Set `networkPolicy.cilium.enabled=true` on Cilium clusters. This replaces the
   standard policy with `CiliumNetworkPolicy` resources that restrict ingress to
-  the kube-apiserver/host entities and restrict NordName egress by FQDN.
+  the kube-apiserver/host entities and restrict NordName egress by FQDN. DNS
+  egress allows both the upstream `k8s-app=kube-dns` and CoreDNS Helm-chart
+  `k8s-app=coredns` labels in `kube-system`.
   Managed control planes that proxy kube-apiserver traffic through an in-cluster
   agent (for example UpCloud UKS `kube-system/konnectivity-agent`) also need
   that agent allowed via `networkPolicy.cilium.ingressFromEndpoints`;
