@@ -56,7 +56,9 @@ config:
   # is for local development only and must not be used with untrusted workloads.
   authMode: kubernetes
 
-  # Exact zones the solver may modify. Empty denies every challenge.
+  # Exact DNS domains the solver may modify; a challenge FQDN must be inside
+  # one of them. An entry may be a subdomain of the authoritative provider
+  # zone. Empty denies every challenge.
   allowedZones:
     - example.com
   requireAcmePrefix: true

@@ -12,7 +12,7 @@ Source: <https://github.com/TrueGoric/cert-manager-webhook-nordname>
 - Kubernetes-native authorization: the kube-apiserver proxy client
   certificate and forwarded identity headers are verified, then authorized
   with `SubjectAccessReview`.
-- Server-side DNS scope policy: exact zone allowlist, `_acme-challenge` name
+- Server-side DNS scope policy: exact domain allowlist, `_acme-challenge` name
   prefix, ACME digest validation, and a TTL cap.
 - Idempotent record handling, including wildcard and apex challenges that share
   the same TXT record name.
@@ -174,7 +174,7 @@ the Helm chart contain production-oriented defaults.
 | `NORDNAME_API_URL` | `https://api.nordname.fi/api/v3` | API base URL; HTTPS is required unless `NORDNAME_ALLOW_INSECURE_HTTP=true` |
 | `NORDNAME_ALLOWED_HOSTS` | `api.nordname.fi,api.ote.nordname.fi` | Exact API host allowlist |
 | `NORDNAME_ALLOW_INSECURE_HTTP` | `false` | Allow an HTTP NordName API URL for local development only |
-| `NORDNAME_ALLOWED_ZONES` | empty | Exact zones the solver may modify. Empty denies every challenge; the Deployment sets `example.com` |
+| `NORDNAME_ALLOWED_ZONES` | empty | Exact DNS domains the solver may modify; a challenge FQDN must be inside one of them. An entry may be a subdomain of the authoritative provider zone. Empty denies every challenge; the Deployment sets `example.com` |
 | `NORDNAME_REQUIRE_ACME_PREFIX` | `true` | Require the record name to be `_acme-challenge` or `_acme-challenge.*` |
 | `NORDNAME_VALIDATE_ACME_VALUE` | `true` | Require a 43-character base64url ACME digest |
 | `NORDNAME_CUSTOMER_UUID` | unset | Optional `X-Customer-UUID` header for multi-customer accounts |
@@ -236,7 +236,10 @@ The webhook service account can read only the
 
 Independently of cert-manager Issuer selectors, the solver enforces:
 
-- an exact zone allowlist (`NORDNAME_ALLOWED_ZONES`), default deny;
+- an exact domain allowlist (`NORDNAME_ALLOWED_ZONES`), default deny; the
+  challenge record FQDN must be inside an allowed domain, which may be a
+  subdomain of the authoritative DNS zone (for example
+  `internal.example.com` inside `example.com`);
 - an ACME challenge name prefix (`_acme-challenge`), default on;
 - a 43-character base64url ACME digest, default on;
 - a TTL cap of 3600 seconds.
@@ -332,8 +335,8 @@ This repository publishes the image as
 repository by default. Manual build:
 
 ```sh
-docker build -t ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.3 .
-docker push ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.3
+docker build -t ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.4 .
+docker push ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.4
 ```
 
 The Dockerfile pins base images by digest and runs as a distroless non-root

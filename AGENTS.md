@@ -22,14 +22,14 @@ cargo audit
   (`cargo test --lib config::`).
 - All four commands above were verified on Rust 1.100. The Dockerfile pins
   `rust:1.100-bookworm`; do not rely on newer compiler features.
-- Container build: `docker build -t cert-manager-webhook-nordname:0.2.3 .`
+- Container build: `docker build -t cert-manager-webhook-nordname:0.2.4 .`
   (uses `cargo build --release --locked` on a distroless nonroot runtime).
 - `.github/workflows/container.yaml` publishes the multi-arch image to GHCR
   and then creates a GitHub Release with generated changelog notes only when a
   `v*` tag is pushed; branch pushes and pull requests do not publish images or
   releases.
 - On every version bump, commit the change and create an annotated `vX.Y.Z` tag
-  for that commit (for example `git tag -a v0.2.3 -m v0.2.3`), then push the
+  for that commit (for example `git tag -a v0.2.4 -m v0.2.4`), then push the
   commit and tag so the container workflow can publish the release.
 - `.github/workflows/ci.yaml` runs formatting, clippy, tests, and `cargo audit`.
 - Helm chart: `charts/cert-manager-webhook-nordname`. Validate changes with
@@ -96,8 +96,11 @@ cargo audit
   proxying aggregated API requests.
 - Keep the empty `NORDNAME_ALLOWED_ZONES` default a deny-all; do not widen it in
   code. The Deployment selects the allowed zone explicitly.
-- Preserve the ACME prefix, 43-character digest, TTL, and exact-zone checks in
-  `src/solver.rs`; they are server-side controls independent of Issuer config.
+- Preserve the ACME prefix, 43-character digest, TTL, and exact-domain scope
+  checks in `src/solver.rs`; they are server-side controls independent of Issuer
+  config. A configured allowed domain may be a subdomain of the authoritative
+  provider zone (the FQDN is checked against the allowed domain, while the
+  provider still receives the authoritative `resolvedZone`).
 - Do not log the API key, customer UUID, TXT value, service-account tokens,
   request bodies, or query strings. New error paths must redact/truncate like
   the NordName client and auth authorizer.

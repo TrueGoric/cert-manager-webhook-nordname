@@ -133,11 +133,11 @@ impl ChallengeSolver {
             .policy
             .allowed_zones
             .iter()
-            .any(|zone| zone == &record.zone)
+            .any(|zone| record_fqdn_is_within_zone(&record.fqdn, zone))
         {
             return Err(SolverError::Forbidden(format!(
-                "DNS zone {:?} is not allowed by NORDNAME_ALLOWED_ZONES",
-                record.zone
+                "DNS zone {:?} for record {:?} is not allowed by NORDNAME_ALLOWED_ZONES",
+                record.zone, record.fqdn
             )));
         }
         if self.policy.require_acme_prefix
@@ -156,6 +156,13 @@ impl ChallengeSolver {
         }
         Ok(())
     }
+}
+
+fn record_fqdn_is_within_zone(fqdn: &str, allowed_zone: &str) -> bool {
+    fqdn == allowed_zone
+        || fqdn
+            .strip_suffix(allowed_zone)
+            .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
 fn is_valid_acme_value(value: &str) -> bool {
@@ -409,6 +416,57 @@ mod tests {
         assert!(
             solver
                 .solve("fake", &other)
+                .await
+                .unwrap_err()
+                .is_forbidden()
+        );
+    }
+
+    #[tokio::test]
+    async fn allows_a_subdomain_scope_inside_the_authoritative_zone() {
+        let provider = Arc::new(FakeProvider::default());
+        let mut registry = ProviderRegistry::new();
+        registry.register(provider.clone()).unwrap();
+        let solver = ChallengeSolver::new(
+            registry,
+            3_600,
+            3_600,
+            SolverPolicy {
+                allowed_zones: vec!["internal.artifexidearum.net".to_owned()],
+                require_acme_prefix: true,
+                validate_acme_value: true,
+            },
+        );
+
+        let mut request = request(ChallengeAction::Present);
+        request.dns_name = "*.internal.artifexidearum.net".to_owned();
+        request.resolved_fqdn = "_acme-challenge.internal.artifexidearum.net.".to_owned();
+        request.resolved_zone = "artifexidearum.net.".to_owned();
+        solver.solve("fake", &request).await.unwrap();
+        {
+            let presented = provider.present.lock().unwrap();
+            assert_eq!(presented.len(), 1);
+            assert_eq!(presented[0].zone, "artifexidearum.net");
+            assert_eq!(presented[0].name, "_acme-challenge.internal");
+        }
+
+        let mut sibling = request.clone();
+        sibling.dns_name = "*.other.artifexidearum.net".to_owned();
+        sibling.resolved_fqdn = "_acme-challenge.other.artifexidearum.net.".to_owned();
+        assert!(
+            solver
+                .solve("fake", &sibling)
+                .await
+                .unwrap_err()
+                .is_forbidden()
+        );
+
+        let mut lookalike = request;
+        lookalike.dns_name = "*.notinternal.artifexidearum.net".to_owned();
+        lookalike.resolved_fqdn = "_acme-challenge.notinternal.artifexidearum.net.".to_owned();
+        assert!(
+            solver
+                .solve("fake", &lookalike)
                 .await
                 .unwrap_err()
                 .is_forbidden()
