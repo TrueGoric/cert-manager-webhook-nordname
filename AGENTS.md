@@ -22,7 +22,7 @@ cargo audit
   (`cargo test --lib config::`).
 - All four commands above were verified on Rust 1.100. The Dockerfile pins
   `rust:1.100-bookworm`; do not rely on newer compiler features.
-- Container build: `docker build -t cert-manager-webhook-nordname:0.2.0 .`
+- Container build: `docker build -t cert-manager-webhook-nordname:0.2.1 .`
   (uses `cargo build --release --locked` on a distroless nonroot runtime).
 - `.github/workflows/container.yaml` publishes the multi-arch image to GHCR
   and then creates a GitHub Release with generated changelog notes only when a
