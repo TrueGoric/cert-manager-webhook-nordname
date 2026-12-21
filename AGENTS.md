@@ -28,6 +28,9 @@ cargo audit
   and then creates a GitHub Release with generated changelog notes only when a
   `v*` tag is pushed; branch pushes and pull requests do not publish images or
   releases.
+- On every version bump, commit the change and create an annotated `vX.Y.Z` tag
+  for that commit (for example `git tag -a v0.2.1 -m v0.2.1`), then push the
+  commit and tag so the container workflow can publish the release.
 - `.github/workflows/ci.yaml` runs formatting, clippy, tests, and `cargo audit`.
 - Helm chart: `charts/cert-manager-webhook-nordname`. Validate changes with
   `helm lint charts/cert-manager-webhook-nordname` and
