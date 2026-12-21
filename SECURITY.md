@@ -24,4 +24,6 @@ coordinated disclosure timeline.
 - Run a single replica unless you add distributed locking for duplicate
   `present` calls.
 - Apply the bundled `CiliumNetworkPolicy`, or an equivalent policy for your CNI,
-  so only the kube-apiserver can reach the challenge endpoint.
+  so only the kube-apiserver (and, on managed clusters that proxy aggregated API
+  traffic in-cluster, the trusted control-plane proxy agent) can reach the
+  challenge endpoint.

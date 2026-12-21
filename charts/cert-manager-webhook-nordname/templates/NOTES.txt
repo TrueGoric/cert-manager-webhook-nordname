@@ -27,5 +27,8 @@ to the webhook port; set networkPolicy.ingress.from to limit callers further.
 
 The chart installed CiliumNetworkPolicies. Verify that the NordName API hosts
 in networkPolicy.cilium.nordnameHosts match NORDNAME_API_URL and
-NORDNAME_ALLOWED_HOSTS.
+NORDNAME_ALLOWED_HOSTS. If the managed control plane proxies kube-apiserver
+requests through an in-cluster agent (for example kube-system/konnectivity-agent
+on UpCloud UKS), add its Cilium endpoint selector to
+networkPolicy.cilium.ingressFromEndpoints.
 {{- end }}

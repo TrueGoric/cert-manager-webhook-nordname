@@ -75,6 +75,12 @@ cargo audit
 - `manifests/networkpolicy.yaml` is Cilium-specific (`CiliumNetworkPolicy`),
   not a standard Kubernetes NetworkPolicy. `APIService.spec.group` must match
   `GROUP_NAME` and the Issuer `groupName`.
+- The chart's Cilium policy defaults to ingress from the `kube-apiserver` and
+  `host` entities. Managed control planes that proxy kube-apiserver traffic
+  through an in-cluster agent (for example UpCloud UKS
+  `kube-system/konnectivity-agent`) must add that agent's selector to
+  `networkPolicy.cilium.ingressFromEndpoints`; `ingressFromCIDRs` renders
+  `fromCIDR` peers for control planes not recognized as `kube-apiserver`.
 
 ## Security invariants
 

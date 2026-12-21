@@ -46,6 +46,24 @@ spec:
             - port: {{ $.Values.containerPort | quote }}
               protocol: TCP
     {{- end }}
+    {{- with .Values.networkPolicy.cilium.ingressFromEndpoints }}
+    - fromEndpoints:
+        {{- toYaml . | nindent 8 }}
+      toPorts:
+        - ports:
+            - port: {{ $.Values.containerPort | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- with .Values.networkPolicy.cilium.ingressFromCIDRs }}
+    - fromCIDR:
+        {{- range . }}
+        - {{ . | quote }}
+        {{- end }}
+      toPorts:
+        - ports:
+            - port: {{ $.Values.containerPort | quote }}
+              protocol: TCP
+    {{- end }}
   egress:
     - toEntities:
         - kube-apiserver

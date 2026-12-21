@@ -84,6 +84,8 @@ Key values:
 | `rbac.certManagerServiceAccount.namespace` | `cert-manager` | Namespace of the cert-manager controller service account |
 | `networkPolicy.enabled` | `true` | Installs a network policy |
 | `networkPolicy.cilium.enabled` | `false` | Replaces the standard policy with CiliumNetworkPolicies |
+| `networkPolicy.cilium.ingressFromEndpoints` | `[]` | Additional Cilium endpoint selectors allowed to reach the webhook port |
+| `networkPolicy.cilium.ingressFromCIDRs` | `[]` | Additional CIDR peers allowed to reach the webhook port |
 
 The default policy is a portable Kubernetes `NetworkPolicy` that restricts
 ingress to the webhook port, so the chart works on clusters without Cilium. For
@@ -96,6 +98,22 @@ helm upgrade --install acme-solver charts/cert-manager-webhook-nordname \
   --set config.groupName=acme.example.com \
   --set config.allowedZones[0]=example.com \
   --set networkPolicy.cilium.enabled=true
+```
+
+When the cluster’s managed control plane proxies kube-apiserver requests through
+an in-cluster agent, add that agent’s endpoint selector to
+`networkPolicy.cilium.ingressFromEndpoints` (or use `ingressFromCIDRs` when the
+API server is not recognized as the `kube-apiserver` entity). For example, on
+UpCloud UKS where the kube-apiserver uses `kube-system/konnectivity-agent`:
+
+```yaml
+networkPolicy:
+  cilium:
+    enabled: true
+    ingressFromEndpoints:
+      - matchLabels:
+          io.kubernetes.pod.namespace: kube-system
+          umami.upcloud.com/app: konnectivity-agent
 ```
 
 See `charts/cert-manager-webhook-nordname/values.yaml` for the full set of
@@ -193,8 +211,12 @@ hosted by NordName's DNS: the API edits records in a NordName zone and returns
 The challenge endpoint is protected twice:
 
 1. The optional CiliumNetworkPolicy allows ingress only from the kube-apiserver
-   (and kubelet probes from the host entity). It also restricts egress to the
-   kube-apiserver, cluster DNS, and the NordName API FQDN.
+   (and kubelet probes from the host entity), plus any explicitly configured
+   `networkPolicy.cilium.ingressFromEndpoints`/`ingressFromCIDRs` peers. Managed
+   control planes that proxy kube-apiserver requests through an in-cluster agent
+   (for example UpCloud UKS `kube-system/konnectivity-agent`) must allow that
+   agent here, or the aggregated APIService will time out. It also restricts
+   egress to the kube-apiserver, cluster DNS, and the NordName API FQDN.
 2. The process validates the forwarded bearer token with Kubernetes
    `TokenReview` and then checks `create` on the solver resource with
    `SubjectAccessReview`. A direct caller without a valid token, or with a

@@ -147,6 +147,19 @@ networkPolicy:
     ingressFromEntities:
       - kube-apiserver
       - host
+    # Additional Cilium endpoint selectors allowed to reach the webhook port.
+    # Managed control planes sometimes proxy kube-apiserver requests through an
+    # in-cluster agent instead of using the `kube-apiserver` entity; for
+    # example, on UpCloud UKS the source is the kube-system konnectivity-agent:
+    #
+    # ingressFromEndpoints:
+    #   - matchLabels:
+    #       io.kubernetes.pod.namespace: kube-system
+    #       umami.upcloud.com/app: konnectivity-agent
+    ingressFromEndpoints: []
+    # Additional CIDR peers allowed to reach the webhook port.
+    # Example: ["10.0.0.0/16"]
+    ingressFromCIDRs: []
     nordnameHosts:
       - api.nordname.fi
       - api.ote.nordname.fi

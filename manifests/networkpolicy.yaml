@@ -31,6 +31,17 @@ spec:
     # `kube-apiserver` entity, add its control-plane CIDR here, for example:
     # - fromCIDR:
     #     - 10.0.0.0/16
+    # Some managed control planes instead proxy kube-apiserver requests through
+    # an in-cluster agent, so the packet source is that agent's pod identity.
+    # For example, UpCloud UKS uses kube-system/konnectivity-agent:
+    # - fromEndpoints:
+    #     - matchLabels:
+    #         io.kubernetes.pod.namespace: kube-system
+    #         umami.upcloud.com/app: konnectivity-agent
+    #   toPorts:
+    #     - ports:
+    #         - port: "8443"
+    #           protocol: TCP
     # Then verify that the APIService reports Available=True.
   egress:
     # TokenReview and SubjectAccessReview calls. Neither rule restricts ports:

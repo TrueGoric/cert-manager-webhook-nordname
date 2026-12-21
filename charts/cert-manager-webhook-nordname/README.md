@@ -32,6 +32,11 @@ The chart works on clusters without Cilium:
 - Set `networkPolicy.cilium.enabled=true` on Cilium clusters. This replaces the
   standard policy with `CiliumNetworkPolicy` resources that restrict ingress to
   the kube-apiserver/host entities and restrict NordName egress by FQDN.
+  Managed control planes that proxy kube-apiserver traffic through an in-cluster
+  agent (for example UpCloud UKS `kube-system/konnectivity-agent`) also need
+  that agent allowed via `networkPolicy.cilium.ingressFromEndpoints`;
+  `networkPolicy.cilium.ingressFromCIDRs` adds control-plane CIDR peers when the
+  API server is not recognized as the `kube-apiserver` entity.
 - Set `networkPolicy.enabled=false` to install no policy.
 
 ## Key values
@@ -48,6 +53,8 @@ The chart works on clusters without Cilium:
 | `rbac.certManagerServiceAccount.namespace` | `cert-manager` |
 | `networkPolicy.enabled` | `true` |
 | `networkPolicy.cilium.enabled` | `false` |
+| `networkPolicy.cilium.ingressFromEndpoints` | `[]` |
+| `networkPolicy.cilium.ingressFromCIDRs` | `[]` |
 | `certificate.create` | `true` |
 | `apiservice.create` | `true` |
 
