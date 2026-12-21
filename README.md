@@ -9,8 +9,9 @@ Source: <https://github.com/TrueGoric/cert-manager-webhook-nordname>
 ## Features
 
 - DNS-01 solving through the NordName v3 API.
-- Kubernetes-native authorization: the forwarded caller token is validated
-  with `TokenReview` and `SubjectAccessReview`.
+- Kubernetes-native authorization: the kube-apiserver proxy client
+  certificate and forwarded identity headers are verified, then authorized
+  with `SubjectAccessReview`.
 - Server-side DNS scope policy: exact zone allowlist, `_acme-challenge` name
   prefix, ACME digest validation, and a TTL cap.
 - Idempotent record handling, including wildcard and apex challenges that share
@@ -161,10 +162,10 @@ the Helm chart contain production-oriented defaults.
 | --- | --- | --- |
 | `GROUP_NAME` | `acme.example.com` | Aggregated API group; must match `APIService.spec.group` and the Issuer `groupName` |
 | `SOLVER_NAME` | `nordname` | API resource and Issuer `solverName` |
-| `AUTH_MODE` | `kubernetes` | `kubernetes` enables TokenReview/SAR; `disabled` is local-development only |
+| `AUTH_MODE` | `kubernetes` | `kubernetes` enables request-header certificate/identity verification and SAR; `disabled` is local-development only |
 | `KUBERNETES_API_URL` | derived | In-cluster API URL override; must be HTTPS |
 | `KUBERNETES_CA_FILE` | service-account CA | Kubernetes API CA bundle |
-| `KUBERNETES_TOKEN_FILE` | service-account token | Token used to call TokenReview/SAR |
+| `KUBERNETES_TOKEN_FILE` | service-account token | Token used to read `extension-apiserver-authentication` and call SubjectAccessReview |
 | `BIND_ADDR` | `0.0.0.0:8443` | Listen address |
 | `TLS_CERT_FILE` / `TLS_KEY_FILE` | unset | Serving certificate; required unless `ALLOW_INSECURE_HTTP=true` |
 | `ALLOW_INSECURE_HTTP` | `false` | Allow plaintext serving for local development only |
@@ -217,13 +218,21 @@ The challenge endpoint is protected twice:
    (for example UpCloud UKS `kube-system/konnectivity-agent`) must allow that
    agent here, or the aggregated APIService will time out. It also restricts
    egress to the kube-apiserver, cluster DNS, and the NordName API FQDN.
-2. The process validates the forwarded bearer token with Kubernetes
-   `TokenReview` and then checks `create` on the solver resource with
-   `SubjectAccessReview`. A direct caller without a valid token, or with a
-   token that lacks RBAC permission, is rejected.
+2. kube-apiserver authenticates the caller, removes the original credentials,
+   and proxies the request with the caller identity in `X-Remote-*` headers.
+   kube-apiserver presents its `front-proxy-client` TLS client certificate.
+   The solver loads `kube-system/extension-apiserver-authentication`, verifies
+   the client certificate chain against `requestheader-client-ca-file`, checks
+   its common name against `requestheader-allowed-names`, and only then trusts
+   the forwarded headers. It then checks `create` on the solver resource with
+   `SubjectAccessReview`. A direct caller without a verified proxy
+   certificate, or a caller that lacks RBAC permission, is rejected. In
+   particular, the raw `Authorization` header is not forwarded by
+   kube-apiserver and must not be used for webhook authentication.
 
-The webhook service account has only `create` on `tokenreviews` and
-`subjectaccessreviews`; it does not read Secrets through the Kubernetes API.
+The webhook service account can read only the
+`kube-system/extension-apiserver-authentication` ConfigMap and has `create` on
+`subjectaccessreviews`; it does not read Secrets or call TokenReview.
 
 Independently of cert-manager Issuer selectors, the solver enforces:
 
@@ -238,7 +247,8 @@ widen the set of zones or record names the solver will change.
 ## Security
 
 - Keep `AUTH_MODE=kubernetes` in any cluster that accepts untrusted workloads.
-  `disabled` bypasses TokenReview and SubjectAccessReview.
+  `disabled` bypasses request-header certificate verification, identity
+  extraction, and SubjectAccessReview.
 - The solver never logs the NordName API key, customer UUID, TXT values,
   bearer tokens, request bodies, or query strings. NordName error details are
   redacted and truncated; Kubernetes auth error bodies are not logged.
@@ -304,7 +314,7 @@ The test suite covers:
 - idempotent present, exact-value cleanup, multiple values for one name,
 - missing-zone cleanup, authentication errors, retryable 5xx and non-retryable 4xx,
 - concurrent duplicate presents within one process,
-- TokenReview/SubjectAccessReview authorization outcomes,
+- request-header certificate/identity verification and SubjectAccessReview outcomes,
 - zone allowlist, ACME prefix, digest-value and TTL policy enforcement,
 - rate limiting, response-size caps and log sanitisation,
 - the full webhook path against a stateful NordName API double.
@@ -322,8 +332,8 @@ This repository publishes the image as
 repository by default. Manual build:
 
 ```sh
-docker build -t ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.2 .
-docker push ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.2
+docker build -t ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.3 .
+docker push ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.3
 ```
 
 The Dockerfile pins base images by digest and runs as a distroless non-root
@@ -371,8 +381,9 @@ passed through the Issuer: they stay in the Deployment's mounted Secret.
   update the Cilium `toFQDNs` egress rule in `manifests/networkpolicy.yaml`, or
   `networkPolicy.cilium.nordnameHosts` in the Helm chart, to the same hostname.
 - **Kubernetes API access.** The pod mounts a service account token solely to
-  call TokenReview and SubjectAccessReview. It has no permission to read
-  Secrets or modify other resources.
+  read `kube-system/extension-apiserver-authentication` and call
+  SubjectAccessReview. It has no permission to read Secrets or modify other
+  resources.
 - **Short-lived TLS.** The self-signed serving certificate is valid for seven
   days and renews 48 hours before expiry. cainjector and the solver both react
   to the Secret update; the solver reloads within 30 seconds.
@@ -403,8 +414,11 @@ kubectl -n cert-manager-acme-nordname logs -l app.kubernetes.io/instance=acme-so
 A `404` from the aggregated API usually means the `APIService` name/group and
 the Issuer `groupName` do not match. A TLS error means cainjector has not
 injected the serving certificate or the certificate does not include the
-Service DNS names. A `401` from the webhook means the forwarded token was
-missing or failed TokenReview; a `403` means SubjectAccessReview denied
+Service DNS names. A `401` from the webhook means the request did not arrive
+over a verified kube-apiserver proxy client certificate or lacked the
+request-header identity; check the `extension-apiserver-authentication`
+ConfigMap and the solver's `extension-apiserver-authentication-reader`
+RoleBinding in `kube-system`. A `403` means SubjectAccessReview denied
 `create` on the solver resource. Check the `acme-solver:nordname`
 ClusterRoleBinding and the cert-manager service account. A `401`/`403` from
 NordName is reported as a credentials error; rotate `nordname-api-key` and
@@ -419,7 +433,7 @@ host at NordName.
 | Path | Purpose |
 | --- | --- |
 | `src/webhook/` | ChallengePayload types, authenticated challenge handler, discovery and health endpoints |
-| `src/auth.rs` | TokenReview + SubjectAccessReview request authorization |
+| `src/auth.rs` | Request-header proxy certificate/identity checks + SubjectAccessReview authorization |
 | `src/solver.rs` | Provider-independent validation, DNS scope policy and dispatch |
 | `src/rate_limit.rs` | Global challenge rate limiter |
 | `src/logging.rs` | Log injection sanitisation |

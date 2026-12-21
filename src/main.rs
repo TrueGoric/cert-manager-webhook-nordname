@@ -23,6 +23,7 @@ async fn main() -> anyhow::Result<()> {
 
     let config = Config::from_env().context("invalid configuration")?;
 
+    let mut requestheader_ca_pem: Option<Vec<u8>> = None;
     let authorizer: Arc<dyn RequestAuthorizer> = match config.auth.mode {
         AuthMode::Kubernetes => {
             let api_url = config
@@ -36,16 +37,17 @@ async fn main() -> anyhow::Result<()> {
                     config.auth.ca_file.display()
                 )
             })?;
-            Arc::new(
-                KubernetesAuthorizer::new(
-                    api_url,
-                    Some(ca),
-                    config.auth.token_file.clone(),
-                    config.group_name.clone(),
-                    config.solver_name.clone(),
-                )
-                .context("could not initialise Kubernetes request authorization")?,
+            let (authorizer, client_ca_pem) = KubernetesAuthorizer::from_cluster(
+                api_url,
+                Some(ca),
+                config.auth.token_file.clone(),
+                config.group_name.clone(),
+                config.solver_name.clone(),
             )
+            .await
+            .context("could not initialise Kubernetes request authorization")?;
+            requestheader_ca_pem = Some(client_ca_pem);
+            Arc::new(authorizer)
         }
         AuthMode::Disabled => {
             tracing::warn!(
@@ -86,6 +88,7 @@ async fn main() -> anyhow::Result<()> {
         nordname_max_attempts = config.nordname.max_attempts,
         max_response_bytes = config.nordname.max_response_bytes as u64,
         customer_uuid_configured = config.nordname.customer_uuid.is_some(),
+        requestheader_client_auth = requestheader_ca_pem.is_some(),
         "starting the cert-manager ACME DNS-01 webhook"
     );
 
@@ -108,7 +111,12 @@ async fn main() -> anyhow::Result<()> {
         request_timeout: config.request_timeout,
     };
 
-    acme_solver::server::serve(&config, build_router(state)).await
+    acme_solver::server::serve(
+        &config,
+        build_router(state),
+        requestheader_ca_pem.as_deref(),
+    )
+    .await
 }
 
 fn init_tracing() {

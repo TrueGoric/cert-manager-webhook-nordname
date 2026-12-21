@@ -33,8 +33,10 @@ subjects:
     name: cert-manager
     namespace: cert-manager
 ---
-# The webhook validates the forwarded caller token with TokenReview and then
-# asks the API server whether that user may create the solver resource.
+# The webhook reads the kube-apiserver delegated authentication settings (the
+# request-header client CA, allowed proxy common names and header names) and
+# asks the API server whether the forwarded caller may create the solver
+# resource.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -43,12 +45,6 @@ metadata:
     app.kubernetes.io/name: acme-solver
     app.kubernetes.io/part-of: cert-manager-webhook-nordname
 rules:
-  - apiGroups:
-      - authentication.k8s.io
-    resources:
-      - tokenreviews
-    verbs:
-      - create
   - apiGroups:
       - authorization.k8s.io
     resources:
@@ -67,6 +63,27 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: acme-solver:auth
+subjects:
+  - kind: ServiceAccount
+    name: acme-solver
+    namespace: cert-manager-acme-nordname
+---
+# kube-apiserver publishes the front-proxy CA and request-header settings in
+# kube-system/extension-apiserver-authentication. The solver reads that
+# ConfigMap at startup so its TLS listener can verify the kube-apiserver proxy
+# client certificate.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: acme-solver:auth-reader
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: acme-solver
+    app.kubernetes.io/part-of: cert-manager-webhook-nordname
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: extension-apiserver-authentication-reader
 subjects:
   - kind: ServiceAccount
     name: acme-solver

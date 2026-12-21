@@ -14,7 +14,7 @@ use tower::ServiceExt;
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer};
 
-use acme_solver::auth::{AuthError, Identity, RequestAuthorizer};
+use acme_solver::auth::{AuthError, CallerRequest, Identity, RequestAuthorizer};
 use acme_solver::provider::{DnsProvider, ProviderError, ProviderRegistry, TxtRecord};
 use acme_solver::rate_limit::RateLimiter;
 use acme_solver::solver::{ChallengeSolver, SolverPolicy};
@@ -22,17 +22,21 @@ use acme_solver::webhook::{AppState, build_router};
 use support::ZoneMock;
 
 const GROUP: &str = "acme.test";
-const TEST_TOKEN: &str = "test-token";
+const TEST_USER: &str = "system:serviceaccount:cert-manager:cert-manager";
 
 #[derive(Debug, Clone, Copy, Default)]
 struct TestAuthorizer;
 
 #[async_trait]
 impl RequestAuthorizer for TestAuthorizer {
-    async fn authorize(&self, authorization: Option<&str>) -> Result<Identity, AuthError> {
-        match authorization {
-            Some(value) if value == format!("Bearer {TEST_TOKEN}") => Ok(Identity {
-                username: "system:serviceaccount:cert-manager:cert-manager".to_owned(),
+    async fn authorize(&self, request: &CallerRequest<'_>) -> Result<Identity, AuthError> {
+        match request
+            .headers
+            .get("x-remote-user")
+            .and_then(|value| value.to_str().ok())
+        {
+            Some(TEST_USER) => Ok(Identity {
+                username: TEST_USER.to_owned(),
                 groups: vec!["system:serviceaccounts".to_owned()],
                 uid: None,
             }),
@@ -40,7 +44,7 @@ impl RequestAuthorizer for TestAuthorizer {
                 "the caller cannot create the solver resource".to_owned(),
             )),
             None => Err(AuthError::Unauthenticated(
-                "missing Authorization header".to_owned(),
+                "missing forwarded user header".to_owned(),
             )),
         }
     }
@@ -143,21 +147,21 @@ fn payload(action: &str) -> Value {
 }
 
 async fn post_json(router: Router, uri: &str, body: &Value) -> (StatusCode, Value) {
-    post_json_with_authorization(router, uri, body, Some(&format!("Bearer {TEST_TOKEN}"))).await
+    post_json_with_user(router, uri, body, Some(TEST_USER)).await
 }
 
-async fn post_json_with_authorization(
+async fn post_json_with_user(
     router: Router,
     uri: &str,
     body: &Value,
-    authorization: Option<&str>,
+    user: Option<&str>,
 ) -> (StatusCode, Value) {
     let mut builder = Request::builder()
         .method("POST")
         .uri(uri)
         .header("content-type", "application/json");
-    if let Some(authorization) = authorization {
-        builder = builder.header("authorization", authorization);
+    if let Some(user) = user {
+        builder = builder.header("x-remote-user", user);
     }
     let request = builder
         .body(Body::from(serde_json::to_vec(body).unwrap()))
@@ -298,7 +302,7 @@ async fn malformed_json_returns_http_400() {
         .method("POST")
         .uri(format!("/apis/{GROUP}/v1alpha1/fake"))
         .header("content-type", "application/json")
-        .header("authorization", format!("Bearer {TEST_TOKEN}"))
+        .header("x-remote-user", TEST_USER)
         .body(Body::from("{not json"))
         .unwrap();
     let response = router.oneshot(request).await.unwrap();
@@ -376,7 +380,7 @@ async fn sets_defensive_response_headers() {
 async fn unauthenticated_direct_requests_are_rejected() {
     let provider = Arc::new(FakeProvider::default());
     let router = router_with(provider, "fake");
-    let (status, body) = post_json_with_authorization(
+    let (status, body) = post_json_with_user(
         router,
         &format!("/apis/{GROUP}/v1alpha1/fake"),
         &payload("Present"),
@@ -391,11 +395,11 @@ async fn unauthenticated_direct_requests_are_rejected() {
 async fn unauthorized_callers_are_forbidden() {
     let provider = Arc::new(FakeProvider::default());
     let router = router_with(provider, "fake");
-    let (status, _) = post_json_with_authorization(
+    let (status, _) = post_json_with_user(
         router,
         &format!("/apis/{GROUP}/v1alpha1/fake"),
         &payload("Present"),
-        Some("Bearer different-token"),
+        Some("system:serviceaccount:other:caller"),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);

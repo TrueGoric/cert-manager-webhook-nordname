@@ -1,6 +1,6 @@
 [package]
 name = "acme-solver"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 license = "MIT"
 description = "cert-manager ACME DNS-01 webhook solver for NordName"
@@ -32,6 +32,7 @@ tower-http = { version = "0.7", default-features = false, features = ["timeout"]
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = "2"
+x509-parser = "0.18"
 
 [dev-dependencies]
 http-body-util = "0.1"

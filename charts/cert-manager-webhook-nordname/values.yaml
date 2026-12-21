@@ -51,8 +51,9 @@ config:
   groupName: acme.example.com
   # API resource and Issuer solverName.
   solverName: nordname
-  # `kubernetes` uses TokenReview/SubjectAccessReview. `disabled` is for local
-  # development only and must not be used with untrusted workloads.
+  # `kubernetes` verifies the kube-apiserver request-header proxy certificate
+  # and authorizes the forwarded identity with SubjectAccessReview. `disabled`
+  # is for local development only and must not be used with untrusted workloads.
   authMode: kubernetes
 
   # Exact zones the solver may modify. Empty denies every challenge.

@@ -1,7 +1,8 @@
 # The solver is an aggregated API backend. Only the kube-apiserver may call the
 # challenge endpoint; kubelet probes come from the host entity. Direct pod
-# access is also rejected by the TokenReview/SubjectAccessReview check in the
-# process, but network-level restriction is the first line of defence.
+# access is also rejected by the request-header certificate and
+# SubjectAccessReview checks in the process, but network-level restriction is
+# the first line of defence.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -44,7 +45,8 @@ spec:
     #           protocol: TCP
     # Then verify that the APIService reports Available=True.
   egress:
-    # TokenReview and SubjectAccessReview calls. Neither rule restricts ports:
+    # extension-apiserver-authentication ConfigMap reads and SubjectAccessReview
+    # calls. Neither rule restricts ports:
     # Cilium rejects a policy that combines `toServices` with `toPorts`, and
     # the API server endpoint port (usually 6443) is not the Service port
     # (443). Both rules still admit only the API server endpoints.

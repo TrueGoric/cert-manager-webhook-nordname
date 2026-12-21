@@ -22,14 +22,14 @@ cargo audit
   (`cargo test --lib config::`).
 - All four commands above were verified on Rust 1.100. The Dockerfile pins
   `rust:1.100-bookworm`; do not rely on newer compiler features.
-- Container build: `docker build -t cert-manager-webhook-nordname:0.2.2 .`
+- Container build: `docker build -t cert-manager-webhook-nordname:0.2.3 .`
   (uses `cargo build --release --locked` on a distroless nonroot runtime).
 - `.github/workflows/container.yaml` publishes the multi-arch image to GHCR
   and then creates a GitHub Release with generated changelog notes only when a
   `v*` tag is pushed; branch pushes and pull requests do not publish images or
   releases.
 - On every version bump, commit the change and create an annotated `vX.Y.Z` tag
-  for that commit (for example `git tag -a v0.2.2 -m v0.2.2`), then push the
+  for that commit (for example `git tag -a v0.2.3 -m v0.2.3`), then push the
   commit and tag so the container workflow can publish the release.
 - `.github/workflows/ci.yaml` runs formatting, clippy, tests, and `cargo audit`.
 - Helm chart: `charts/cert-manager-webhook-nordname`. Validate changes with
@@ -41,9 +41,14 @@ cargo audit
 ## Architecture
 
 - cert-manager does not call the Service directly. The kube-apiserver proxies
-  `POST /apis/{GROUP_NAME}/v1alpha1/{SOLVER_NAME}` to this process; the handler
-  validates the forwarded token with `TokenReview` + `SubjectAccessReview`
-  (`src/auth.rs`).
+  `POST /apis/{GROUP_NAME}/v1alpha1/{SOLVER_NAME}` to this process after
+  removing the caller's Authorization header. It connects with its
+  `front-proxy-client` certificate and sets `X-Remote-*` headers. The handler
+  loads `kube-system/extension-apiserver-authentication`, the TLS listener
+  verifies the proxy client certificate against `requestheader-client-ca-file`,
+  `src/auth.rs` checks the certificate common name against
+  `requestheader-allowed-names`, extracts the forwarded identity, and calls
+  `SubjectAccessReview` (`src/auth.rs`).
 - `src/webhook/` owns protocol types and routing; `src/solver.rs` owns
   provider-independent validation, DNS scope policy, and dispatch;
   `src/provider/nordname/` owns NordName HTTP details. Registrar changes belong
@@ -84,15 +89,18 @@ cargo audit
 
 ## Security invariants
 
-- Never make `AUTH_MODE=disabled` the default or remove the TokenReview/SAR
-  check. `disabled` exists only for local development.
+- Never make `AUTH_MODE=disabled` the default or remove the request-header
+  certificate verification, allowed-name check, or SubjectAccessReview check.
+  `disabled` exists only for local development. Do not authenticate webhook
+  callers from an `Authorization` header: kube-apiserver strips it before
+  proxying aggregated API requests.
 - Keep the empty `NORDNAME_ALLOWED_ZONES` default a deny-all; do not widen it in
   code. The Deployment selects the allowed zone explicitly.
 - Preserve the ACME prefix, 43-character digest, TTL, and exact-zone checks in
   `src/solver.rs`; they are server-side controls independent of Issuer config.
-- Do not log the API key, customer UUID, TXT value, bearer tokens, request
-  bodies, or query strings. New error paths must redact/truncate like the
-  NordName client and auth authorizer.
+- Do not log the API key, customer UUID, TXT value, service-account tokens,
+  request bodies, or query strings. New error paths must redact/truncate like
+  the NordName client and auth authorizer.
 - Keep response-size caps, redirect disabling, auth response limits, and the
   response-bytes/concurrency budget. Removing them reopens memory and SSRF
   classes of bugs.

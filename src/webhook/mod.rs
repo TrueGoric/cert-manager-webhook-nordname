@@ -6,18 +6,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::{DefaultBodyLimit, Extension, Path, Request, State};
-use axum::http::{
-    HeaderName, HeaderValue, StatusCode, header::AUTHORIZATION, header::CACHE_CONTROL,
-};
+use axum::http::{HeaderName, HeaderValue, StatusCode, header::CACHE_CONTROL};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use axum_server::tls::TlsInfo;
 use serde::Serialize;
 use tokio::sync::Semaphore;
 use tower_http::timeout::TimeoutLayer;
 
-use crate::auth::{AuthError, Identity, RequestAuthorizer};
+use crate::auth::{AuthError, CallerRequest, Identity, RequestAuthorizer};
 use crate::logging::sanitize_log_value;
 use crate::rate_limit::RateLimiter;
 use crate::solver::{ChallengeSolver, SolverError};
@@ -100,12 +99,19 @@ async fn authorize_request(
     mut request: Request,
     next: Next,
 ) -> Response {
-    let authorization = request
-        .headers()
-        .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
-    match state.authorizer.authorize(authorization.as_deref()).await {
+    let auth_result = {
+        let client_certificate = request
+            .extensions()
+            .get::<Arc<TlsInfo>>()
+            .and_then(|info| info.peer_certificates.first())
+            .cloned();
+        let caller = CallerRequest {
+            client_certificate: client_certificate.as_deref(),
+            headers: request.headers(),
+        };
+        state.authorizer.authorize(&caller).await
+    };
+    match auth_result {
         Ok(identity) => {
             request.extensions_mut().insert(identity);
             next.run(request).await
