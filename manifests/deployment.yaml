@@ -40,7 +40,7 @@ spec:
           # Build and push with the container workflow, then pin the pushed
           # image by digest in production, for example:
           # image: ghcr.io/truegoric/cert-manager-webhook-nordname@sha256:...
-          image: ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.1
+          image: ghcr.io/truegoric/cert-manager-webhook-nordname:0.2.2
           imagePullPolicy: IfNotPresent
           env:
             - name: GROUP_NAME
